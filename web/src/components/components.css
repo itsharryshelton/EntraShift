@@ -5,7 +5,8 @@
 
 /* ==================================================================== *
  * Button (§7.1) — variants; loading keeps label + inline spinner;
- * disabled 50% opacity + not-allowed.
+ * disabled 50% opacity + not-allowed. min-block-size (not height) so text
+ * zoom and wrapping never clip the label. :active = pressed.
  * ==================================================================== */
 .btn {
   display: inline-flex;
@@ -13,12 +14,12 @@
   justify-content: center;
   gap: var(--space-2);
   padding: 0 var(--space-4);
-  height: 36px;
+  min-block-size: 36px;
   border: 1px solid transparent;
   border-radius: var(--radius-input);
   font-weight: var(--fw-medium);
   font-size: var(--fs-base);
-  line-height: 1;
+  line-height: 1.2;
   white-space: nowrap;
   transition:
     background-color var(--motion-fast) var(--ease),
@@ -27,12 +28,12 @@
   user-select: none;
 }
 .btn--sm {
-  height: 30px;
+  min-block-size: 32px;
   padding: 0 var(--space-3);
   font-size: var(--fs-sm);
 }
 .btn--lg {
-  height: 44px;
+  min-block-size: 44px;
   padding: 0 var(--space-6);
   font-size: var(--fs-md);
 }
@@ -40,61 +41,82 @@
   width: 100%;
 }
 
+/* Interactive = not disabled and not busy (loading uses aria-disabled). */
 .btn--primary {
   background: var(--color-primary);
   color: var(--color-text-on-accent);
 }
-.btn--primary:hover:not(:disabled) {
+.btn--primary:where(:not(:disabled, [aria-disabled='true'])):hover {
   background: var(--color-primary-hover);
+}
+.btn--primary:where(:not(:disabled, [aria-disabled='true'])):active {
+  background: var(--color-primary-active);
 }
 
 .btn--secondary {
   background: var(--color-surface);
   color: var(--color-text-primary);
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-input);
 }
-.btn--secondary:hover:not(:disabled) {
+.btn--secondary:where(:not(:disabled, [aria-disabled='true'])):hover {
   background: var(--color-surface-2);
   border-color: var(--color-text-muted);
+}
+.btn--secondary:where(:not(:disabled, [aria-disabled='true'])):active {
+  background: color-mix(in srgb, var(--color-text-primary) 8%, var(--color-surface));
 }
 
 .btn--ghost {
   background: transparent;
   color: var(--color-text-secondary);
 }
-.btn--ghost:hover:not(:disabled) {
+.btn--ghost:where(:not(:disabled, [aria-disabled='true'])):hover {
   background: var(--color-surface-2);
+  color: var(--color-text-primary);
+}
+.btn--ghost:where(:not(:disabled, [aria-disabled='true'])):active {
+  background: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
   color: var(--color-text-primary);
 }
 
 .btn--danger {
   background: var(--color-danger-fill);
-  color: #fff;
+  color: var(--color-text-on-accent);
 }
-.btn--danger:hover:not(:disabled) {
+.btn--danger:where(:not(:disabled, [aria-disabled='true'])):hover {
   background: var(--color-danger-fill-hover);
 }
+.btn--danger:where(:not(:disabled, [aria-disabled='true'])):active {
+  background: color-mix(in srgb, var(--color-danger-fill-hover) 82%, black);
+}
+
+/* Quiet destructive action (row actions, secondary placements). */
+.btn--danger-ghost {
+  background: transparent;
+  color: var(--color-error-text);
+}
+.btn--danger-ghost:where(:not(:disabled, [aria-disabled='true'])):hover {
+  background: var(--color-error-subtle);
+}
+.btn--danger-ghost:where(:not(:disabled, [aria-disabled='true'])):active {
+  background: color-mix(in srgb, var(--color-error) 18%, var(--color-error-subtle));
+}
+
 /* Router links rendered as buttons (ButtonLink). */
 .btn--link,
 .btn--link:hover {
   text-decoration: none;
-}
-.btn--link.btn--primary:hover {
-  background: var(--color-primary-hover);
-}
-.btn--link.btn--secondary:hover {
-  background: var(--color-surface-2);
-  border-color: var(--color-text-muted);
-}
-.btn--link.btn--ghost:hover {
-  background: var(--color-surface-2);
-  color: var(--color-text-primary);
 }
 
 .btn:disabled,
 .btn[aria-disabled='true'] {
   opacity: 0.5;
   cursor: not-allowed;
+}
+/* Busy (loading): keep full strength so the spinner + label read clearly. */
+.btn[aria-busy='true'] {
+  opacity: 0.85;
+  cursor: progress;
 }
 
 .btn__spinner {
@@ -115,6 +137,32 @@
   .btn__spinner {
     animation-duration: 1.5s;
   }
+}
+
+/* Shared 32×32 icon close button (Banner, Toast, Modal). */
+.close-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  padding: 0;
+  margin: -6px -6px -6px 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-input);
+  color: var(--color-text-muted);
+  transition:
+    background-color var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+.close-btn:hover {
+  color: var(--color-text-primary);
+  background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+}
+.close-btn:active {
+  background: color-mix(in srgb, var(--color-text-primary) 12%, transparent);
 }
 
 /* ==================================================================== *
@@ -474,6 +522,7 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
 
 /* ==================================================================== *
  * Banner (§7.3) — 4px functional-state left border, icon + message.
+ * Bright state hues for borders only; icons use the text-safe -text tokens.
  * ==================================================================== */
 .banner {
   display: flex;
@@ -512,39 +561,28 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   background: var(--color-info-subtle);
 }
 .banner--info .banner__icon {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 .banner--success {
   border-left-color: var(--color-success);
   background: var(--color-success-subtle);
 }
 .banner--success .banner__icon {
-  color: var(--color-success);
+  color: var(--color-success-text);
 }
 .banner--warning {
   border-left-color: var(--color-warning);
   background: var(--color-warning-subtle);
 }
 .banner--warning .banner__icon {
-  color: var(--color-warning);
+  color: var(--color-warning-text);
 }
 .banner--error {
   border-left-color: var(--color-error);
   background: var(--color-error-subtle);
 }
 .banner--error .banner__icon {
-  color: var(--color-error);
-}
-.banner__close {
-  flex: none;
-  background: transparent;
-  border: none;
-  color: var(--color-text-muted);
-  padding: 2px;
-  border-radius: var(--radius-input);
-}
-.banner__close:hover {
-  color: var(--color-text-primary);
+  color: var(--color-error-text);
 }
 
 /* ==================================================================== *
@@ -554,37 +592,48 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   position: fixed;
   right: var(--space-6);
   bottom: var(--space-6);
-  /* Above the modal overlay so feedback from a dialog action stays visible. */
-  z-index: 400;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  z-index: var(--z-toast);
   width: 360px;
   max-width: calc(100vw - 2 * var(--space-6));
+  max-height: calc(100dvh - 2 * var(--space-6));
+  overflow-y: auto;
   pointer-events: none;
 }
 .toast-stack {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-}
-.toast-stack:empty {
-  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .toast {
   pointer-events: auto;
-}
-.toast {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-left-width: 4px;
   border-radius: var(--radius-card);
   box-shadow: var(--elevation-2);
-  animation: toast-in var(--motion-base) var(--ease);
+  transition: opacity 140ms var(--ease);
+}
+.toast--leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toast {
+    animation: toast-in var(--motion-base) var(--ease);
+    transition:
+      opacity 140ms var(--ease),
+      transform 140ms var(--ease);
+  }
+  .toast--leaving {
+    transform: translateX(8px);
+  }
 }
 @keyframes toast-in {
   from {
@@ -596,19 +645,19 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   border-left-color: var(--color-success);
 }
 .toast--success .toast__icon {
-  color: var(--color-success);
+  color: var(--color-success-text);
 }
 .toast--info {
   border-left-color: var(--color-primary);
 }
 .toast--info .toast__icon {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 .toast--error {
   border-left-color: var(--color-error);
 }
 .toast--error .toast__icon {
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 .toast__icon {
   flex: none;
@@ -626,52 +675,79 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
 .toast__msg {
   color: var(--color-text-secondary);
   margin-top: 2px;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 .toast__close {
-  flex: none;
-  background: transparent;
-  border: none;
-  color: var(--color-text-muted);
-  padding: 2px;
-}
-.toast__close:hover {
-  color: var(--color-text-primary);
+  margin: -6px -4px -6px 0;
 }
 
 /* ==================================================================== *
- * Modal (§6.3, §7.3) — 12px radius, elevation 3; destructive confirm.
+ * Modal (§6.3, §7.3) — native <dialog> in the top layer; 12px radius,
+ * elevation 3. No z-index: the top layer stacks above everything.
  * ==================================================================== */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 300;
-  background: rgb(15 23 42 / 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-6);
-  animation: overlay-in var(--motion-fast) var(--ease);
-}
-@keyframes overlay-in {
-  from {
-    opacity: 0;
-  }
-}
 .modal {
-  width: 100%;
-  max-width: 520px;
+  /* Reset the UA dialog box; `display` only applies while [open]. */
+  padding: 0;
+  inline-size: min(520px, 100% - 2 * var(--space-6));
+  max-inline-size: none;
+  max-block-size: calc(100dvh - 2 * var(--space-12));
   background: var(--color-surface);
+  color: var(--color-text-primary);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-modal);
   box-shadow: var(--elevation-3);
+  overflow: hidden;
+}
+.modal[open] {
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 2 * var(--space-12));
+}
+.modal:focus {
+  outline: none;
 }
 .modal--wide {
-  max-width: 720px;
+  inline-size: min(720px, 100% - 2 * var(--space-6));
 }
+/* Stop scroll chaining to the page behind (both rules are needed). */
+.modal:modal {
+  overscroll-behavior: contain;
+}
+.modal::backdrop {
+  background: rgb(15 23 42 / 0.55);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Entry animation (no exit: the dialog unmounts on close). Fade for
+   everyone, rise only without a reduced-motion preference. */
+.modal[open],
+.modal[open]::backdrop {
+  transition-property: opacity, transform, background-color;
+  transition-duration: var(--motion-base);
+  transition-timing-function: var(--ease);
+}
+@starting-style {
+  .modal[open] {
+    opacity: 0;
+  }
+  .modal[open]::backdrop {
+    background-color: rgb(15 23 42 / 0);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .modal[open] {
+      transform: translateY(8px) scale(0.98);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal[open],
+  .modal[open]::backdrop {
+    transition-duration: 0.1s;
+  }
+}
+
 .modal__header {
   display: flex;
   align-items: center;
@@ -682,25 +758,56 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
 .modal__title {
   font-size: var(--fs-md);
   font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
   flex: 1;
+  margin: 0;
 }
 .modal__body {
   padding: var(--space-6);
   overflow-y: auto;
+  min-block-size: 0;
 }
 .modal__form {
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  min-block-size: 0;
 }
 .modal__description {
   font-size: var(--fs-sm);
   color: var(--color-text-secondary);
   margin-bottom: var(--space-4);
 }
+.modal__error {
+  padding: 0 var(--space-6) var(--space-4);
+}
+.modal__error:empty {
+  display: none;
+}
+.modal__discard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-warning-subtle);
+}
+.modal__discard-msg {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--color-text-primary);
+}
+.modal__discard-msg svg {
+  color: var(--color-warning-text);
+}
 .modal__footer {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-6);
   border-top: 1px solid var(--color-border);
@@ -715,6 +822,18 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   color: var(--color-text-primary);
   font-size: var(--fs-sm);
   margin-bottom: var(--space-4);
+}
+.modal__consequence-icon {
+  flex: none;
+  color: var(--color-error-text);
+}
+/* Non-destructive confirmations (start, retry): neutral, not red. */
+.modal__consequence--neutral {
+  background: var(--color-surface-2);
+  border-color: var(--color-border);
+}
+.modal__consequence--neutral .modal__consequence-icon {
+  color: var(--color-text-secondary);
 }
 
 /* ==================================================================== *

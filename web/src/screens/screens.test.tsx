@@ -208,7 +208,7 @@ describe('Migration Monitor', () => {
     await waitFor(() => expect(jobs.list).toHaveBeenCalledTimes(2));
     await user.click(retryCancelled);
     await waitFor(() => expect(jobs.retry).toHaveBeenCalledWith('cancelled1'));
-    expect(await screen.findByText(/resumes from its checkpoint/)).toBeInTheDocument();
+    expect(await screen.findByText(/resumes from its checkpoint/, { selector: '.toast__msg' })).toBeInTheDocument();
   });
 
   it('reads the view from the URL (shareable filters)', async () => {

@@ -3,6 +3,11 @@
  * message, optional action. Auth-expiry and quota warnings persist (no
  * auto-dismiss) — that persistence is the caller's responsibility; this
  * component only shows a close button when `onClose` is provided.
+ *
+ * Not a live region by default: a banner that is on screen when the page loads
+ * is content, not news. Pass `live` only for a banner that appears in response
+ * to something the user just did (`assertive` for failures that block them,
+ * `polite` otherwise). Icons use the text-safe `-text` state tokens.
  */
 import type { ReactNode } from 'react';
 import { Info, CheckCircle2, AlertTriangle, XCircle, X } from 'lucide-react';
@@ -24,14 +29,18 @@ interface BannerProps {
   action?: ReactNode;
   /** Provide to show a dismiss button. Omit for persistent banners (§7.3). */
   onClose?: () => void;
+  /**
+   * Announce the banner: `assertive` → role="alert", `polite` → role="status".
+   * Default none (a plain, non-live container).
+   */
+  live?: 'polite' | 'assertive';
+  className?: string;
 }
 
-export function Banner({ tone = 'info', title, children, action, onClose }: BannerProps) {
+export function Banner({ tone = 'info', title, children, action, onClose, live, className }: BannerProps) {
+  const role = live === 'assertive' ? 'alert' : live === 'polite' ? 'status' : undefined;
   return (
-    <div
-      className={`banner banner--${tone}`}
-      role={tone === 'error' ? 'alert' : 'status'}
-    >
+    <div className={`banner banner--${tone} ${className ?? ''}`.trim()} role={role}>
       <span className="banner__icon">
         <Icon icon={TONE_ICON[tone]} size={20} />
       </span>
@@ -41,12 +50,7 @@ export function Banner({ tone = 'info', title, children, action, onClose }: Bann
       </div>
       {action && <div className="banner__actions">{action}</div>}
       {onClose && (
-        <button
-          type="button"
-          className="banner__close"
-          onClick={onClose}
-          aria-label="Dismiss"
-        >
+        <button type="button" className="close-btn banner__close" onClick={onClose} aria-label="Dismiss">
           <Icon icon={X} size={16} />
         </button>
       )}

@@ -10,9 +10,9 @@ import { diffConfig, validateConfigForm, presentKeys } from './Settings';
 import { toAuditQuery } from './AuditLog';
 import { RETRYABLE, jobInView, MigrationMonitor } from './MigrationMonitor';
 import { Dashboard } from './Dashboard';
-import { budget, config, jobs, tenants } from '../lib/api';
+import { budget, config, jobs, metrics, tenants } from '../lib/api';
 import { renderScreen } from '../test/utils';
-import type { Job } from '@shared/contracts';
+import type { Job, ThroughputSeries } from '@shared/contracts';
 import type { AppConfig } from '../lib/api';
 
 vi.mock('../lib/api', async (orig) => ({
@@ -21,6 +21,7 @@ vi.mock('../lib/api', async (orig) => ({
   tenants: { list: vi.fn(), create: vi.fn(), test: vi.fn(), rotateSecret: vi.fn(), disconnect: vi.fn() },
   budget: { get: vi.fn() },
   config: { get: vi.fn(), update: vi.fn() },
+  metrics: { throughput: vi.fn() },
 }));
 
 const GUID = '72f988bf-86f1-41af-91ab-2d7cd011db47';
@@ -216,7 +217,58 @@ describe('Migration Monitor', () => {
   });
 });
 
+function series(window: '24h' | '7d', bytes: number[]): ThroughputSeries {
+  const total = bytes.reduce((a, b) => a + b, 0);
+  return {
+    window,
+    bucketSeconds: window === '24h' ? 3600 : 21_600,
+    from: '2026-12-19T15:00:00Z',
+    to: '2026-12-20T15:00:00Z',
+    points: bytes.map((b, i) => ({ start: `2026-12-20T${String(i % 24).padStart(2, '0')}:00:00Z`, items: b ? 1 : 0, bytes: b })),
+    totals: { items: bytes.filter(Boolean).length, bytes: total },
+    byWorkload: { exchange: { items: 0, bytes: 0 }, onedrive: { items: bytes.filter(Boolean).length, bytes: total } },
+  };
+}
+
 describe('Dashboard', () => {
+  it('draws the real throughput series and switches window', async () => {
+    const user = userEvent.setup();
+    vi.mocked(config.get).mockResolvedValue({ minPollIntervalSec: 30 } as AppConfig);
+    vi.mocked(tenants.list).mockResolvedValue([]);
+    vi.mocked(budget.get).mockReturnValue(new Promise(() => undefined));
+    vi.mocked(jobs.list).mockResolvedValue([job({ id: 'a', status: 'running', bytesDone: 1024 ** 2 })]);
+    vi.mocked(metrics.throughput).mockImplementation(async (w) =>
+      w === '24h' ? series('24h', [...Array(23).fill(0), 1024 ** 2]) : series('7d', Array(28).fill(1024)),
+    );
+    renderScreen(<Dashboard />);
+    const chart = await screen.findByRole('img', { name: /Bytes migrated per hour, last 24 hours: 1\.0 MB in total/ });
+    expect(chart.querySelectorAll('path')).toHaveLength(2);
+    expect(screen.getByText(/1 item in the last 24 hours/)).toBeInTheDocument();
+    expect(metrics.throughput).toHaveBeenCalledWith('24h', expect.anything());
+
+    await user.click(screen.getByRole('button', { name: '7d' }));
+    expect(await screen.findByRole('img', { name: /per 6 hours, last 7 days/ })).toBeInTheDocument();
+    expect(metrics.throughput).toHaveBeenLastCalledWith('7d', expect.anything());
+  });
+
+  it('says so when no data moved, and offers a retry when the trend fails', async () => {
+    vi.mocked(config.get).mockResolvedValue({ minPollIntervalSec: 30 } as AppConfig);
+    vi.mocked(tenants.list).mockResolvedValue([]);
+    vi.mocked(budget.get).mockReturnValue(new Promise(() => undefined));
+    vi.mocked(jobs.list).mockResolvedValue([]);
+    vi.mocked(metrics.throughput).mockResolvedValueOnce(series('24h', Array(24).fill(0)));
+    const { unmount } = renderScreen(<Dashboard />);
+    expect(await screen.findByText('No data moved in the last 24 hours.')).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /Bytes migrated/ })).not.toBeInTheDocument();
+    unmount();
+
+    vi.mocked(metrics.throughput).mockRejectedValueOnce(new Error('boom')).mockResolvedValue(series('24h', [0, 5]));
+    renderScreen(<Dashboard />);
+    expect(await screen.findByText(/throughput trend is unavailable/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('img', { name: /Bytes migrated/ })).toBeInTheDocument();
+  });
+
   it('shows real data moved and no synthetic throughput chart', async () => {
     vi.mocked(config.get).mockResolvedValue({ minPollIntervalSec: 30 } as AppConfig);
     vi.mocked(tenants.list).mockResolvedValue([]);
@@ -231,10 +283,11 @@ describe('Dashboard', () => {
       job({ id: 'a', status: 'running', bytesDone: 1024 ** 3 }),
       job({ id: 'b', status: 'failed', bytesDone: 1024 ** 3 }),
     ]);
+    vi.mocked(metrics.throughput).mockResolvedValue(series('24h', Array(24).fill(0)));
     renderScreen(<Dashboard />);
     expect(await screen.findByText('2.0 GB')).toBeInTheDocument();
-    expect(screen.getByText(/throughput trend is not available/i)).toBeInTheDocument();
-    expect(screen.queryByRole('img', { name: /throughput/i })).not.toBeInTheDocument();
+    expect(await screen.findByText('No data moved in the last 24 hours.')).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /Bytes migrated/i })).not.toBeInTheDocument();
     expect(screen.getByRole('meter', { name: 'D1 writes used today' })).toHaveAttribute('aria-valuenow', '90000');
     expect(screen.getByText('b@src.test')).toBeInTheDocument();
   });
@@ -244,6 +297,7 @@ describe('Dashboard', () => {
     vi.mocked(tenants.list).mockReturnValue(new Promise(() => undefined));
     vi.mocked(budget.get).mockReturnValue(new Promise(() => undefined));
     vi.mocked(jobs.list).mockReturnValue(new Promise(() => undefined));
+    vi.mocked(metrics.throughput).mockReturnValue(new Promise(() => undefined));
     renderScreen(<Dashboard />);
     expect(screen.queryByRole('link', { name: 'Connect' })).not.toBeInTheDocument();
     expect(screen.getAllByText(/Loading .* connection/)).toHaveLength(2);

@@ -33,6 +33,8 @@ import type {
   TenantRole,
   TenantConnectionTest,
   CreateJobsResponse,
+  ThroughputSeries,
+  ThroughputWindow,
   ApiErrorCode as SharedApiErrorCode,
 } from '@shared/contracts';
 import { saveBlob, filenameFromDisposition } from './download';
@@ -604,6 +606,12 @@ export const audit = {
 
 export const budget = {
   get: (signal?: AbortSignal) => request<FreeTierBudget>('/api/budget', { signal }),
+};
+
+export const metrics = {
+  /** GET /api/metrics/throughput — zero-filled series from the Worker's hourly rollup. */
+  throughput: (window: ThroughputWindow, signal?: AbortSignal) =>
+    request<ThroughputSeries>(`/api/metrics/throughput?window=${encodeURIComponent(window)}`, { signal }),
 };
 
 /**

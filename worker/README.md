@@ -38,7 +38,8 @@ src/
   graph/client.ts     Worker-side Graph: client-credentials tokens, discovery, connection test,
                       $batch provisioning, UPN resolution, OneDrive pre-provisioning
   routes/             one module per api-spec section, wired in routes/index.ts
-migrations/           0001_init.sql (never edited) · 0002_indexes.sql (query-efficiency indexes)
+migrations/           0001_init.sql (never edited) · 0002_indexes.sql (query-efficiency indexes) ·
+                      0003_throughput.sql (hourly throughput rollup for the Dashboard)
 test/                 Vitest inside workerd with a real local D1 (see "Tests")
 ```
 
@@ -49,7 +50,8 @@ Worker matches them exactly so the VM engine and Web UI interoperate.
 ## Configure
 
 1. **D1** - create the database and set its id in `wrangler.jsonc`, then apply **all** migrations
-   (`0002_indexes.sql` is additive; existing databases just need the apply re-run):
+   (`0002_indexes.sql` and `0003_throughput.sql` are additive; existing databases just need the
+   apply re-run):
    ```sh
    wrangler d1 create entrashift          # copy database_id into wrangler.jsonc
    npm run db:migrate                      # local
@@ -191,7 +193,19 @@ drifts from the shared constants or if `index.html` gains an inline script.
 
 - deletes `audit_log` rows older than `auditRetentionDays` (enforced minimum **30** days, maximum 365),
 - deletes expired sessions and any leftover `auth_flow` rows,
-- deletes `budget_counters` days older than 90 days.
+- deletes `budget_counters` days older than 90 days,
+- deletes `throughput_hourly` buckets older than 8 days.
+
+## Throughput rollup
+
+`throughput_hourly` (migration 0003) holds one row per UTC hour and workload with the items and
+bytes migrated in that hour. It is written in the **same D1 batch** as an accepted engine progress
+or checkpoint write: an `INSERT … SELECT … ON CONFLICT DO UPDATE` placed before the job `UPDATE`,
+with the same `WHERE` clause, adds the increase in `progress_current` / `bytes_done` since the
+previous write. Negative deltas (a re-issued job, an engine that restarted lower) add nothing, and
+when nothing grew no row is written. So it costs no extra round trip and at most one extra D1 row
+write per accepted engine write (metered by the budget governor).
+`GET /api/metrics/throughput?window=24h|7d` reads it (one indexed range read, ≤ 336 rows).
 
 ## Notes / assumptions
 

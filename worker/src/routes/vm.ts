@@ -135,7 +135,7 @@ vmRouter.post('/jobs/:id/progress', async (c) => {
     }
     transitionError(r);
   }
-  billUsage(c.executionCtx, c.env, { d1Writes: 1 });
+  billUsage(c.executionCtx, c.env, { d1Writes: 1 + r.rollupRows });
   return c.json({ ok: true });
 });
 
@@ -150,10 +150,9 @@ vmRouter.post('/jobs/:id/checkpoint', async (c) => {
   const bytesDone = optCount(body.bytesDone, 'bytesDone') ?? 0;
 
   // Allowed in any state (the engine flushes a final checkpoint right before reporting cancelled).
-  if (!(await jobsDb.updateCheckpoint(c.env.DB, id, checkpointJson, progressCurrent, bytesDone))) {
-    throw err.notFound('Job not found');
-  }
-  billUsage(c.executionCtx, c.env, { d1Writes: 1 });
+  const written = await jobsDb.updateCheckpoint(c.env.DB, id, checkpointJson, progressCurrent, bytesDone);
+  if (!written) throw err.notFound('Job not found');
+  billUsage(c.executionCtx, c.env, { d1Writes: 1 + written.rollupRows });
   return c.json({ ok: true });
 });
 

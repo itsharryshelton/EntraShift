@@ -72,6 +72,7 @@ No unauthenticated route exists except the sign-in redirect and OIDC callback.
 | GET | `/api/audit?actor=&action=&from=&to=&cursor=` | Filterable `AuditEntry[]`. |
 | GET | `/api/audit/export` | CSV (used before 90-day pruning). |
 | GET | `/api/budget` | `FreeTierBudget` for the dashboard indicator. |
+| GET | `/api/metrics/throughput?window=24h\|7d` | `ThroughputSeries` for the Dashboard sparkline (default `24h`). `24h` = 24 hourly buckets; `7d` = 28 six-hour buckets aligned to 00/06/12/18 UTC. Zero-filled, oldest first, last bucket = the current one; plus totals and per-workload totals. Built from the hourly rollup the Worker updates in the same D1 batch as each accepted engine progress/checkpoint write (positive deltas of `progressCurrent` / `bytesDone` only). Buckets are kept 8 days. 400 for any other `window`. |
 | GET | `/api/config` / PATCH `/api/config` | Engine config (concurrency, retention, poll floor). |
 
 **Rate limiting (Worker-enforced):** per-session request cap on UI endpoints; the budget governor

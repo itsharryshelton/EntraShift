@@ -278,6 +278,35 @@ export interface FreeTierBudget {
   degraded: boolean;
 }
 
+/** GET /api/metrics/throughput?window= — `24h` (hourly buckets) or `7d` (6-hour buckets). */
+export type ThroughputWindow = '24h' | '7d';
+
+export interface ThroughputPoint {
+  /** Bucket start, ISO-8601 UTC (`YYYY-MM-DDTHH:00:00Z`). */
+  start: string;
+  /** Items migrated in the bucket (all workloads). */
+  items: number;
+  /** Bytes migrated in the bucket (all workloads). */
+  bytes: number;
+}
+
+/**
+ * Migration throughput over a window, from the hourly rollup the Worker keeps as engine progress
+ * arrives. Zero-filled and oldest first; the last bucket is the current, still-filling one.
+ */
+export interface ThroughputSeries {
+  window: ThroughputWindow;
+  /** 3600 for `24h` (24 points), 21600 for `7d` (28 points, aligned to 00/06/12/18 UTC). */
+  bucketSeconds: number;
+  /** Start of the first bucket (inclusive), ISO-8601 UTC. */
+  from: string;
+  /** End of the last bucket (exclusive), ISO-8601 UTC. */
+  to: string;
+  points: ThroughputPoint[];
+  totals: { items: number; bytes: number };
+  byWorkload: Record<Workload, { items: number; bytes: number }>;
+}
+
 export interface PerUserReport {
   migrationUserId: string;
   sourceEmail: string;

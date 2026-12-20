@@ -14,6 +14,7 @@ import type { Job, JobStatus, Workload } from '@shared/contracts';
 import { nowIso } from '../lib/time';
 import { chunk } from '../lib/validate';
 import { RETRYABLE_SQL, STARTED_SQL, TERMINAL_SQL, isTerminal } from '../lib/jobState';
+import { hourBucket, rollupSql } from './throughput';
 
 interface JobRowRaw {
   id: string;
@@ -286,7 +287,7 @@ export interface ProgressInput {
 }
 
 export type ProgressResult =
-  | { ok: true }
+  | { ok: true; rollupRows: number }
   | { ok: false; reason: 'not_found' | 'conflict'; current?: JobStatus }
   | { ok: false; reason: 'floor'; retryAfterSec: number };
 
@@ -298,6 +299,10 @@ export type ProgressResult =
  *    This keeps the engine's forced boundary flushes (e.g. "pass complete" + delta token) from
  *    being dropped with a 429, without reopening per-item write rates;
  *  - never on a terminal job (an engineer's cancel wins over in-flight engine writes).
+ *
+ * The hourly throughput rollup (db/throughput.ts) runs first in the SAME batch with the same WHERE
+ * clause, so it records the progress delta exactly when the write is accepted — no extra round trip.
+ * `rollupRows` (0 or 1) is the extra D1 row written, for budget metering.
  */
 export async function writeProgress(
   db: D1Database,
@@ -311,20 +316,8 @@ export async function writeProgress(
   const floorCutoff = new Date(nowMs - floorSec * 1000).toISOString();
   const burstCutoff = new Date(nowMs - burstSec * 1000).toISOString();
   const hasDelta = p.deltaToken !== undefined ? 1 : 0;
-  const row = await db
-    .prepare(
-      `UPDATE jobs SET
-         status = ?1,
-         phase_text = COALESCE(?2, phase_text),
-         progress_current = COALESCE(?3, progress_current),
-         progress_total = CASE WHEN ?4 = 1 THEN ?5 ELSE progress_total END,
-         bytes_done = COALESCE(?6, bytes_done),
-         bytes_total = CASE WHEN ?7 = 1 THEN ?8 ELSE bytes_total END,
-         delta_token = CASE WHEN ?9 = 1 THEN ?10 ELSE delta_token END,
-         started_at = CASE WHEN started_at IS NULL AND ?1 IN (${STARTED_SQL}) THEN ?11 ELSE started_at END,
-         last_progress_at = ?11,
-         updated_at = ?11
-       WHERE id = ?12
+  // ?1 status · ?3 progress_current · ?6 bytes_done · ?9/?10 delta token · ?12 id · ?13/?14 cutoffs
+  const where = `id = ?12
          AND status NOT IN (${TERMINAL_SQL})
          AND (
            last_progress_at IS NULL
@@ -333,27 +326,44 @@ export async function writeProgress(
              last_progress_at <= ?14
              AND (status <> ?1 OR (?9 = 1 AND ?10 IS NOT NULL AND COALESCE(delta_token, '') <> ?10))
            )
-         )
-       RETURNING id`,
-    )
-    .bind(
-      p.status,
-      p.phaseText ?? null,
-      p.progressCurrent ?? null,
-      p.progressTotal !== undefined ? 1 : 0,
-      p.progressTotal ?? null,
-      p.bytesDone ?? null,
-      p.bytesTotal !== undefined ? 1 : 0,
-      p.bytesTotal ?? null,
-      hasDelta,
-      p.deltaToken ?? null,
-      now,
-      id,
-      floorCutoff,
-      burstCutoff,
-    )
-    .first<{ id: string }>();
-  if (row) return { ok: true };
+         )`;
+  const params = [
+    p.status,
+    p.phaseText ?? null,
+    p.progressCurrent ?? null,
+    p.progressTotal !== undefined ? 1 : 0,
+    p.progressTotal ?? null,
+    p.bytesDone ?? null,
+    p.bytesTotal !== undefined ? 1 : 0,
+    p.bytesTotal ?? null,
+    hasDelta,
+    p.deltaToken ?? null,
+    now,
+    id,
+    floorCutoff,
+    burstCutoff,
+  ];
+  const [rollup, update] = await db.batch<{ id: string }>([
+    db.prepare(rollupSql(where, 3, 6, 15)).bind(...params, hourBucket(now)),
+    db
+      .prepare(
+        `UPDATE jobs SET
+           status = ?1,
+           phase_text = COALESCE(?2, phase_text),
+           progress_current = COALESCE(?3, progress_current),
+           progress_total = CASE WHEN ?4 = 1 THEN ?5 ELSE progress_total END,
+           bytes_done = COALESCE(?6, bytes_done),
+           bytes_total = CASE WHEN ?7 = 1 THEN ?8 ELSE bytes_total END,
+           delta_token = CASE WHEN ?9 = 1 THEN ?10 ELSE delta_token END,
+           started_at = CASE WHEN started_at IS NULL AND ?1 IN (${STARTED_SQL}) THEN ?11 ELSE started_at END,
+           last_progress_at = ?11,
+           updated_at = ?11
+         WHERE ${where}
+         RETURNING id`,
+      )
+      .bind(...params),
+  ]);
+  if (update?.results?.[0]) return { ok: true, rollupRows: rollup?.meta.changes ? 1 : 0 };
 
   const cur = await getInternal(db, id);
   if (!cur) return { ok: false, reason: 'not_found' };
@@ -365,19 +375,29 @@ export async function writeProgress(
   return { ok: false, reason: 'floor', retryAfterSec };
 }
 
-/** Durable resume point (survives VM reboot). Returns false if the job does not exist. */
+/**
+ * Durable resume point (survives VM reboot). Its progress counters feed the throughput rollup the
+ * same way a progress write does (same batch), since the engine checkpoints just before reporting
+ * progress and the later write would otherwise see no delta. Returns null if the job does not
+ * exist, else the extra rollup rows written (0 or 1) for budget metering.
+ */
 export async function updateCheckpoint(
   db: D1Database,
   id: string,
   checkpointJson: string,
   progressCurrent: number,
   bytesDone: number,
-): Promise<boolean> {
-  const row = await db
-    .prepare('UPDATE jobs SET checkpoint = ?, progress_current = ?, bytes_done = ?, updated_at = ? WHERE id = ? RETURNING id')
-    .bind(checkpointJson, progressCurrent, bytesDone, nowIso(), id)
-    .first<{ id: string }>();
-  return row !== null;
+): Promise<{ rollupRows: number } | null> {
+  const now = nowIso();
+  // ?1 checkpoint · ?2 progress_current · ?3 bytes_done · ?4 now · ?5 id · ?6 hour
+  const [rollup, update] = await db.batch<{ id: string }>([
+    db.prepare(rollupSql('id = ?5', 2, 3, 6)).bind(checkpointJson, progressCurrent, bytesDone, now, id, hourBucket(now)),
+    db
+      .prepare('UPDATE jobs SET checkpoint = ?1, progress_current = ?2, bytes_done = ?3, updated_at = ?4 WHERE id = ?5 RETURNING id')
+      .bind(checkpointJson, progressCurrent, bytesDone, now, id),
+  ]);
+  if (!update?.results?.[0]) return null;
+  return { rollupRows: rollup?.meta.changes ? 1 : 0 };
 }
 
 /** Engineer cancel: any non-terminal job → cancelled. */

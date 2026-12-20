@@ -50,9 +50,12 @@ export function Input({
     .filter(Boolean)
     .join(' ');
 
+  // Only reference elements that are actually rendered (the hint is hidden
+  // while an error is shown), plus any describedby the caller passed.
   const describedBy =
-    [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(' ') ||
-    undefined;
+    [error ? errorId : null, hint && !error ? hintId : null, rest['aria-describedby']]
+      .filter(Boolean)
+      .join(' ') || undefined;
 
   return (
     <div className="field">
@@ -77,6 +80,9 @@ export function Input({
           aria-describedby={describedBy}
           autoComplete={secret ? 'off' : rest.autoComplete}
           spellCheck={secret ? false : rest.spellCheck}
+          // Discourage password managers from capturing tenant client secrets.
+          data-1p-ignore={secret ? true : undefined}
+          data-lpignore={secret ? 'true' : undefined}
         />
         {showToggle && (
           <button
@@ -84,7 +90,7 @@ export function Input({
             className="input__icon-btn"
             onClick={() => setPeek((p) => !p)}
             aria-label={peek ? 'Hide value' : 'Show value while typing'}
-            tabIndex={0}
+            aria-pressed={peek}
           >
             <Icon icon={peek ? EyeOff : Eye} size={16} />
           </button>

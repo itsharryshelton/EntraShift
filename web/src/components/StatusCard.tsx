@@ -10,12 +10,13 @@ import type { ReactNode } from 'react';
 import { PlugZap, ShieldCheck, ShieldAlert, Database, HardDrive } from 'lucide-react';
 import { Icon } from './Icon';
 import { Badge } from './Badge';
-import { formatDateUtc } from '../lib/format';
+import { formatDateTimeUtc, formatDateUtc } from '../lib/format';
 import type { TenantRole } from '@shared/contracts';
 
 interface StatusCardProps {
   role: TenantRole;
-  status: 'connected' | 'disconnected' | 'error';
+  /** `loading` renders a skeleton so a pending fetch never looks "disconnected". */
+  status: 'connected' | 'disconnected' | 'error' | 'loading';
   tenantId?: string | null;
   clientId?: string | null;
   secretExpiry?: string | null;
@@ -35,6 +36,7 @@ export function StatusCard({
   tenantId,
   clientId,
   secretExpiry,
+  lastTestedAt,
   action,
 }: StatusCardProps) {
   const roleIcon = role === 'source' ? HardDrive : Database;
@@ -58,6 +60,25 @@ export function StatusCard({
         </Badge>
       );
     }
+  }
+
+  if (status === 'loading') {
+    return (
+      <div className="status-card status-card--loading" aria-busy="true">
+        <div className="status-card__head">
+          <span className="status-card__role">
+            <Icon icon={roleIcon} size={20} />
+            {ROLE_LABEL[role]}
+          </span>
+        </div>
+        <span className="sr-only">Loading {ROLE_LABEL[role]} connection…</span>
+        <div className="stack gap-2" aria-hidden="true">
+          <div className="skeleton" style={{ height: 14, width: '70%' }} />
+          <div className="skeleton" style={{ height: 14, width: '60%' }} />
+          <div className="skeleton" style={{ height: 14, width: '40%' }} />
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -96,6 +117,12 @@ export function StatusCard({
             <dd>{clientId ?? '—'}</dd>
             <dt>Secret expiry</dt>
             <dd>{formatDateUtc(secretExpiry)}</dd>
+            {lastTestedAt !== undefined && (
+              <>
+                <dt>Last tested</dt>
+                <dd>{formatDateTimeUtc(lastTestedAt)}</dd>
+              </>
+            )}
           </dl>
           <div className="row spread gap-3" style={{ marginTop: 'var(--space-4)' }}>
             <div className="row gap-2">{expiryBadge}</div>

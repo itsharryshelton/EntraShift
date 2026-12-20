@@ -36,8 +36,9 @@ export function WorkloadPill({
 
   if (!onToggle) {
     return (
-      <span className={classes} aria-label={`${LABEL[workload]} workload`}>
+      <span className={classes}>
         {content}
+        {!active && <span className="sr-only"> (not selected)</span>}
       </span>
     );
   }

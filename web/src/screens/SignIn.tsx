@@ -2,19 +2,22 @@
  * Screen 1 — Sign-in (branding §8.1, SoW Phase 0).
  *
  * Entra ID SSO redirect page ONLY. Centered logo, a single "Sign in with
- * Microsoft" button, and a security posture one-liner. There are NO local
+ * Microsoft" button (Microsoft identity branding, see
+ * signin/MicrosoftSignInButton.tsx), and a security posture one-liner. There are NO local
  * credential fields here, ever — authentication is delegated entirely to Entra
  * ID (OIDC Auth-Code + PKCE, handled by the Worker). This is a hard rule from
  * the org security policy and the SoW.
  */
+import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { LogIn, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { Icon } from '../components/Icon';
-import { Button } from '../components/Button';
 import { Banner } from '../components/Banner';
 import { Logo } from '../components/Logo';
 import { signInRedirect } from '../lib/api';
 import { useAppInfo } from '../lib/appInfo';
+import { MicrosoftSignInButton } from './signin/MicrosoftSignInButton';
+import './SignIn.css';
 
 export function SignIn({
   forbidden = false,
@@ -28,9 +31,20 @@ export function SignIn({
   const location = useLocation();
   // After an expiry, come back to the screen the engineer was on.
   const returnTo = `${location.pathname}${location.search}`;
+  // Ignore double clicks while the browser leaves for Entra ID, but re-arm the
+  // button if the page comes back from the back/forward cache.
+  const [redirecting, setRedirecting] = useState(false);
+  useEffect(() => {
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) setRedirecting(false);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
   return (
     <div className="signin">
       <div className="signin__card">
+        {/* Wordmark visible → the mark is aria-hidden, so "EntraShift" is read once. */}
         <Logo size={40} />
 
         {/* Per-customer project — one Worker per customer, obvious before sign-in. */}
@@ -50,7 +64,8 @@ export function SignIn({
         {forbidden && (
           <Banner tone="error" title="Access denied">
             Your account signed in successfully but is not a member of the
-            authorised MSP security group. Contact an administrator.
+            authorised MSP security group. Contact an administrator, or sign in
+            with a different work or school account.
           </Banner>
         )}
 
@@ -62,21 +77,20 @@ export function SignIn({
         )}
 
         {/* Single SSO action. No username/password fields — by design. */}
-        <Button
-          variant="primary"
-          size="lg"
-          block
-          leftIcon={LogIn}
-          onClick={() => signInRedirect(returnTo)}
-        >
-          Sign in with Microsoft
-        </Button>
+        <MicrosoftSignInButton
+          busy={redirecting}
+          onClick={() => {
+            setRedirecting(true);
+            signInRedirect(returnTo);
+          }}
+        />
+        <p className="signin__hint">Use your work or school account.</p>
 
         <div className="signin__security">
           <Icon icon={ShieldCheck} size={16} />
           <span>
-            Single sign-on via Microsoft Entra ID (OAuth 2.0 Authorization Code +
-            PKCE). No credentials are entered or stored here.
+            Single sign-on with Microsoft Entra ID. No passwords are entered or
+            stored on this page.
           </span>
         </div>
       </div>

@@ -14,6 +14,11 @@ pydantic v2 aliases (``alias_generator=to_camel`` + ``populate_by_name=True``).
 
 Any change here is a breaking change to the wire protocol — keep all three
 files (this, contracts.ts, api-spec.md) in sync.
+
+Browser-only shapes in contracts.ts (``MigrationUser``, ``CreateJobsResponse``,
+``CsvImportResponse``, ``TenantConnectionTest``, ``FreeTierBudget``,
+``ThroughputSeries``, ``PerUserReport``, ``AuditEntry``, ``CONFIG_BOUNDS``) are
+never sent to or from the engine and are not mirrored here.
 """
 
 from __future__ import annotations

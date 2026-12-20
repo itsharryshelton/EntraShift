@@ -252,7 +252,7 @@ describe('Dashboard', () => {
     expect(screen.getByText(/1 item in the last 24 hours/)).toBeInTheDocument();
     expect(metrics.throughput).toHaveBeenCalledWith('24h', expect.anything());
 
-    await user.click(screen.getByRole('button', { name: '7d' }));
+    await user.click(screen.getByRole('radio', { name: '7d' }));
     expect(await screen.findByRole('img', { name: /per 6 hours, last 7 days/ })).toBeInTheDocument();
     expect(metrics.throughput).toHaveBeenLastCalledWith('7d', expect.anything());
   });

@@ -427,18 +427,7 @@
   margin-bottom: var(--space-4);
 }
 
-/* Filter select */
-.select {
-  height: 36px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-input);
-  border: 1px solid var(--color-border-strong);
-  background: var(--color-surface);
-  color: var(--color-text-primary);
-}
-.select:focus {
-  border-color: var(--color-primary);
-}
+/* Filter select: see .select in components/components.css. */
 
 /* List-select button (e.g. Reports user picker) — light-surface friendly. */
 .list-btn {
@@ -510,41 +499,7 @@
   font-weight: var(--fw-medium);
 }
 
-/* Segmented filter (status groups on Monitor / Mapping). */
-.segmented {
-  display: inline-flex;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-input);
-  overflow: hidden;
-}
-.segmented__btn {
-  height: 34px;
-  padding: 0 var(--space-3);
-  border: none;
-  border-right: 1px solid var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-medium);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.segmented__btn:last-child {
-  border-right: none;
-}
-.segmented__btn:hover {
-  background: var(--color-surface-2);
-  color: var(--color-text-primary);
-}
-.segmented__btn[aria-pressed='true'] {
-  background: var(--color-primary);
-  color: var(--color-text-on-accent);
-}
-.segmented__count {
-  font-variant-numeric: tabular-nums;
-  opacity: 0.85;
-}
+/* Segmented control: see .segmented in components/components.css. */
 
 /* Grouped remediation list inside a banner. */
 .remediation-list {

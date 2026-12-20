@@ -382,6 +382,9 @@ export function ThroughputTrend({
           <>
             <Sparkline
               data={current.points.map((p) => p.bytes)}
+              times={current.points.map((p) => p.start)}
+              formatValue={(v) => formatBytes(v)}
+              valueLabel="Data migrated"
               ariaLabel={`Bytes migrated per ${bucket}, ${WINDOW_LABEL[window]}: ${formatBytes(current.totals.bytes)} in total`}
             />
             <span className="metric__sub">

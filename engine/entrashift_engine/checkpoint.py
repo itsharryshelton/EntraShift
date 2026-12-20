@@ -5,22 +5,32 @@ column stores an engine-defined JSON blob that lets a migration resume from the
 last successful cursor after a reboot or crash. The control plane treats this
 blob as opaque; only the engine interprets it.
 
-``Checkpoint.cursor`` is a free-form dict whose shape is owned by each migrator:
+``Checkpoint.cursor`` is a free-form dict whose shape is owned by each migrator.
+Every cursor carries ``run_id`` (see ``ensure_run_id``), which scopes the local
+item ledger (``ledger.py``): the ledger, not the checkpoint, records which
+source items already exist in the destination and under which id, so the
+checkpoint stays small however large the mailbox or drive is.
 
     Exchange (exchange/migrator.py):
         {
-          "folders_done":  ["<folderId>", ...],       # fully migrated folders
+          "run_id":        "<hex>",
           "folder_map":    {"<srcFolderId>": "<dstFolderId>"},
-          "item_deltas":   {"<srcFolderId>": "<deltaLink>"},  # for delta passes
-          "current_folder": "<folderId>" | null
+          "folders_done":  ["<srcFolderId>", ...],     # finished in this pass
+          "item_deltas":   {"<srcFolderId>": "<deltaLink>"},  # next pass baseline
+          "current":       {"mailbox": "<id>", "folder": "<srcFolderId>",
+                            "page_url": "<delta page URL>",
+                            "page_done": ["<srcItemId>", ...]} | absent
         }
 
     OneDrive (onedrive/migrator.py):
         {
-          "delta_link":    "<opaque delta URL>" | null,  # for incremental passes
-          "folder_map":    {"<srcItemId>": "<dstItemId>"},
-          "items_done":    ["<srcItemId>", ...]
+          "run_id":        "<hex>",
+          "page_url":      "<delta page URL being processed>" | absent,
+          "delta_link":    "<opaque delta URL>" | absent   # next pass baseline
         }
+
+    Older OneDrive cursors (``folder_map`` / ``items_done``) are migrated into
+    the ledger on first resume.
 
 The store rate-limits checkpoint writes to the configured interval so it never
 breaches the D1 write budget.

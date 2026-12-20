@@ -4,24 +4,30 @@
  * server-side HttpOnly cookie — this holds only the non-sensitive identity
  * (upn/displayName/groupOk) plus the CSRF token used by api.ts.
  *
- * There is no client-side token storage. If /api/me returns 401 (or any request
- * dispatches the `entrashift:unauthorized` event), we flip to unauthenticated
- * and the router sends the engineer to the sign-in redirect screen.
+ * There is no client-side token storage. States:
+ *  - unauthenticated: /api/me returned 401, or any request dispatched
+ *    `entrashift:unauthorized` (session expired mid-use → `expired: true`).
+ *  - forbidden: signed in but not in the MSP security group (403 `forbidden`).
+ *  - error: the control plane could not be reached at all — shown with a retry
+ *    instead of pretending the engineer is signed out.
  */
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from 'react';
-import { getMe, type Me } from './api';
+import { API_EVENTS, ApiError, getMe, type Me } from './api';
 
-type AuthState =
+export type AuthState =
   | { status: 'loading' }
   | { status: 'authenticated'; me: Me }
-  | { status: 'unauthenticated' };
+  | { status: 'unauthenticated'; expired: boolean }
+  | { status: 'forbidden' }
+  | { status: 'error'; message: string };
 
 interface SessionContextValue {
   state: AuthState;
@@ -36,24 +42,43 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const reload = useCallback(async () => {
     try {
       const me = await getMe();
-      setState({ status: 'authenticated', me });
-    } catch {
-      setState({ status: 'unauthenticated' });
+      setState(me.groupOk ? { status: 'authenticated', me } : { status: 'forbidden' });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'forbidden') {
+        setState({ status: 'forbidden' });
+      } else if (e instanceof ApiError && e.code === 'unauthorized') {
+        setState({ status: 'unauthenticated', expired: false });
+      } else {
+        setState({
+          status: 'error',
+          message:
+            e instanceof ApiError && e.code !== 'network'
+              ? e.message
+              : 'The control plane could not be reached.',
+        });
+      }
     }
   }, []);
 
   useEffect(() => {
     void reload();
-    const onUnauth = () => setState({ status: 'unauthenticated' });
-    window.addEventListener('entrashift:unauthorized', onUnauth);
-    return () => window.removeEventListener('entrashift:unauthorized', onUnauth);
+    const onUnauth = () =>
+      setState((prev) =>
+        prev.status === 'unauthenticated'
+          ? prev
+          : { status: 'unauthenticated', expired: prev.status === 'authenticated' },
+      );
+    const onForbidden = () => setState({ status: 'forbidden' });
+    window.addEventListener(API_EVENTS.unauthorized, onUnauth);
+    window.addEventListener(API_EVENTS.forbidden, onForbidden);
+    return () => {
+      window.removeEventListener(API_EVENTS.unauthorized, onUnauth);
+      window.removeEventListener(API_EVENTS.forbidden, onForbidden);
+    };
   }, [reload]);
 
-  return (
-    <SessionContext.Provider value={{ state, reload }}>
-      {children}
-    </SessionContext.Provider>
-  );
+  const value = useMemo(() => ({ state, reload }), [state, reload]);
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
 export function useSession(): SessionContextValue {

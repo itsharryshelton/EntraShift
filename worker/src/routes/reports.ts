@@ -13,7 +13,6 @@ import { err } from '../lib/errors';
 import { secondsBetween } from '../lib/time';
 import { serializeCsv } from '../lib/csv';
 import * as jobsDb from '../db/jobs';
-import * as jobItemsDb from '../db/jobItems';
 import * as usersDb from '../db/migrationUsers';
 
 export const reportsRouter = new Hono<AppEnv>();
@@ -22,22 +21,18 @@ async function buildReport(db: D1Database, migrationUserId: string): Promise<Per
   const user = await usersDb.getById(db, migrationUserId);
   if (!user) return null;
 
-  const jobs = await jobsDb.listByMigrationUser(db, migrationUserId);
-  const workloads: PerUserReport['workloads'] = [];
-  for (const job of jobs) {
-    const { skipped, failed } = await jobItemsDb.countsByJob(db, job.id);
-    const internal = await jobsDb.getInternal(db, job.id);
-    workloads.push({
-      workload: job.workload,
-      status: job.status,
-      itemsSucceeded: Math.max(job.progressCurrent - skipped - failed, 0),
-      itemsSkipped: skipped,
-      itemsFailed: failed,
-      bytes: job.bytesDone,
-      durationSec: job.startedAt && job.completedAt ? secondsBetween(job.startedAt, job.completedAt) : null,
-      deltaPasses: internal?.deltaPasses ?? 0,
-    });
-  }
+  // One query for every workload's job + item counts (was 1 + 2 per job).
+  const rows = await jobsDb.reportRowsForUser(db, migrationUserId);
+  const workloads: PerUserReport['workloads'] = rows.map(({ job, deltaPasses, skipped, failed }) => ({
+    workload: job.workload,
+    status: job.status,
+    itemsSucceeded: Math.max(job.progressCurrent - skipped - failed, 0),
+    itemsSkipped: skipped,
+    itemsFailed: failed,
+    bytes: job.bytesDone,
+    durationSec: job.startedAt && job.completedAt ? Math.max(secondsBetween(job.startedAt, job.completedAt), 0) : null,
+    deltaPasses,
+  }));
 
   return { migrationUserId, sourceEmail: user.sourceEmail, targetUpn: user.targetUpn ?? '', workloads };
 }
@@ -74,7 +69,7 @@ reportsRouter.get('/:migrationUserId/export', async (c) => {
     status: 200,
     headers: {
       'content-type': 'text/csv; charset=utf-8',
-      'content-disposition': `attachment; filename="entrashift-report-${report.migrationUserId}.csv"`,
+      'content-disposition': `attachment; filename="entrashift-report-${report.migrationUserId.replace(/[^A-Za-z0-9-]/g, '')}.csv"`,
     },
   });
 });

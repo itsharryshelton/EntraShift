@@ -14,12 +14,11 @@
 .PARAMETER SetSecret
     If supplied, pipes the freshly generated key directly into
     `wrangler secret put MASTER_ENCRYPTION_KEY` so the plaintext never touches disk or the
-    console. Requires wrangler to be installed and authenticated, and must be run from the
-    worker/ directory (or pass -WorkerDir).
+    console. Requires wrangler to be installed and authenticated. Runs wrangler in -WorkerDir.
 
 .PARAMETER WorkerDir
     Directory containing wrangler.jsonc. Only used with -SetSecret. Defaults to ../../worker
-    relative to this script.
+    relative to this script, so -SetSecret works from any current directory.
 
 .EXAMPLE
     ./New-MasterKey.ps1
@@ -38,6 +37,7 @@
     PROTOTYPE tooling pending the IT/security review gate (SoW §5). Key custody must be
     reviewed by a qualified engineer before any production tenant is connected.
 #>
+#Requires -Version 7.0
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [switch]$SetSecret,
@@ -69,6 +69,9 @@ if ($SetSecret) {
         try {
             # Pipe the key to wrangler's STDIN so it is never rendered to the console.
             $keyB64 | wrangler secret put MASTER_ENCRYPTION_KEY
+            if ($LASTEXITCODE -ne 0) {
+                throw "wrangler secret put failed (exit code $LASTEXITCODE). The secret was NOT set."
+            }
             Write-Host 'MASTER_ENCRYPTION_KEY set via wrangler (value not displayed).'
         }
         finally {

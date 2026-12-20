@@ -1,0 +1,48 @@
+/*
+ * Tenant Connections: one column per tenant (status card + its consent
+ * checklist), stacking when the content area is narrow.
+ */
+.tenants-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .tenants-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.tenants-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+/*
+ * Test and Rotate lead, Disconnect sits at the trailing edge, away from them.
+ * StatusCard shrink-wraps its action slot, so let the slot that holds our
+ * action row take the remaining width.
+ */
+.status-card .row:has(> .tenant-actions) {
+  flex: 1 1 auto;
+}
+.tenant-actions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.tenant-actions__end {
+  margin-inline-start: auto;
+}
+
+.tenant-consent__empty {
+  align-items: flex-start;
+}
+.tenant-consent__empty svg {
+  flex: none;
+  margin-top: 2px;
+}

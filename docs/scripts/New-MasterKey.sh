@@ -20,14 +20,22 @@
 #
 # Usage:
 #   ./New-MasterKey.sh                 # print a fresh key to STDOUT
-#   ./New-MasterKey.sh | tr -d '\n' | wrangler secret put MASTER_ENCRYPTION_KEY
+#   ./New-MasterKey.sh | tr -d '\r\n' | wrangler secret put MASTER_ENCRYPTION_KEY
 #
 set -euo pipefail
 
-# 32 bytes = 256 bits. `openssl rand -base64 32` emits standard base64 (44 chars incl. '=').
+# 32 bytes = 256 bits -> 44 base64 characters (incl. one '=').
+# Strip CR/LF so the output is exactly the key: some builds (e.g. Windows openssl under Git
+# Bash) end the line with CRLF, and GNU base64 wraps long output.
 if command -v openssl >/dev/null 2>&1; then
-  openssl rand -base64 32
+  key="$(openssl rand -base64 32 | tr -d '\r\n')"
 else
   # Fallback: read 32 bytes from the OS CSPRNG and base64-encode them.
-  head -c 32 /dev/urandom | base64
+  key="$(head -c 32 /dev/urandom | base64 | tr -d '\r\n')"
 fi
+
+if [ "${#key}" -ne 44 ]; then
+  echo "New-MasterKey.sh: unexpected key length ${#key} (want 44 base64 chars)" >&2
+  exit 1
+fi
+printf '%s\n' "$key"

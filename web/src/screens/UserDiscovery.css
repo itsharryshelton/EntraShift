@@ -1,0 +1,123 @@
+/* User Discovery screen (screen-scoped; tokens only). */
+
+.ud-toolbar {
+  padding: var(--space-4) var(--space-6) 0;
+}
+.ud-search {
+  display: block;
+  inline-size: 320px;
+  max-inline-size: 100%;
+}
+.ud-toolbar__end {
+  justify-content: flex-end;
+}
+
+/* Names in Inter; the UPN is secondary text, not mono (C14). */
+.ud-name {
+  font-weight: var(--fw-medium);
+}
+.ud-email {
+  font-size: var(--fs-sm);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ud-archive {
+  align-items: center;
+  font-size: var(--fs-xs);
+}
+.ud-archive input {
+  margin-top: 0;
+}
+.ud-archive[data-off] {
+  color: var(--color-text-muted);
+}
+
+/* A row whose workloads differ from the bulk choice. */
+.ud-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+}
+.ud-custom__reset {
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-input);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.ud-custom__reset:hover {
+  background: var(--row-hover);
+  color: var(--color-text-primary);
+}
+
+/* Bulk bar: count, bulk workloads, then the actions pushed to the end. */
+.ud-bulk {
+  margin-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+.ud-bulk__actions {
+  margin-inline-start: auto;
+}
+
+.ud-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-4);
+}
+
+/* ---- CSV import dialog ---- */
+.ud-import {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+.ud-file {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.ud-file__name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  flex: 1;
+  font-size: var(--fs-sm);
+}
+.ud-file__label {
+  font-weight: var(--fw-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Grows with the CSV between ~6 and ~18 lines, then scrolls [MWG:form-fields-automatically-fit-contents]. */
+.ud-csv {
+  field-sizing: content;
+  inline-size: 100%;
+  block-size: auto;
+  min-block-size: calc(6lh + 2 * var(--space-3));
+  max-block-size: calc(18lh + 2 * var(--space-3));
+  padding: var(--space-3);
+  line-height: 1.5;
+  font-size: var(--fs-sm);
+  resize: vertical;
+}
+/* Without field-sizing the textarea keeps a fixed, comfortable height. */
+@supports not (field-sizing: content) {
+  .ud-csv {
+    block-size: calc(8lh + 2 * var(--space-3));
+  }
+}
+
+.ud-import__result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}

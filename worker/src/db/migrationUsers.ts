@@ -1,6 +1,7 @@
 /** D1 access for `migration_users` — the selected/imported queue, mapping + workload flags. */
 
 import type { MappingStatus, MigrationUser } from '@shared/contracts';
+import { chunk } from '../lib/validate';
 
 interface MigrationUserRowRaw {
   id: string;
@@ -40,6 +41,18 @@ export async function getById(db: D1Database, id: string): Promise<MigrationUser
   return raw ? map(raw) : null;
 }
 
+export async function getByIds(db: D1Database, ids: string[]): Promise<MigrationUser[]> {
+  const out: MigrationUser[] = [];
+  for (const part of chunk(ids, 90)) {
+    const { results } = await db
+      .prepare(`SELECT * FROM migration_users WHERE id IN (${part.map(() => '?').join(',')})`)
+      .bind(...part)
+      .all<MigrationUserRowRaw>();
+    out.push(...results.map(map));
+  }
+  return out;
+}
+
 export async function listSourceEmails(db: D1Database): Promise<string[]> {
   const { results } = await db.prepare('SELECT source_email FROM migration_users').all<{ source_email: string }>();
   return results.map((r) => r.source_email);
@@ -76,7 +89,10 @@ export function upsertStmt(db: D1Database, u: UpsertUserInput): D1PreparedStatem
          migrate_onedrive = excluded.migrate_onedrive,
          auto_create_target = excluded.auto_create_target,
          include_archive = excluded.include_archive,
-         mapping_status = excluded.mapping_status`,
+         mapping_status = excluded.mapping_status
+       -- Never silently un-provision: re-adding a user whose destination account was already
+       -- created leaves the provisioned row untouched.
+       WHERE migration_users.mapping_status <> 'provisioned'`,
     )
     .bind(
       u.id,
@@ -92,14 +108,38 @@ export function upsertStmt(db: D1Database, u: UpsertUserInput): D1PreparedStatem
     );
 }
 
-export async function updateMapping(
+/** Statement form of updateMapping (for atomic batches). */
+export function updateMappingStmt(
   db: D1Database,
   id: string,
   fields: { targetEmail: string | null; targetUpn: string | null; mappingStatus: MappingStatus },
+): D1PreparedStatement {
+  return db
+    .prepare('UPDATE migration_users SET target_email = ?, target_upn = ?, mapping_status = ? WHERE id = ?')
+    .bind(fields.targetEmail, fields.targetUpn, fields.mappingStatus, id);
+}
+
+/**
+ * Update the mapping. `autoCreateTarget`, when given, also sets the auto-create flag (the UI's
+ * "create in destination" toggle is expressed as mappingStatus 'auto_create').
+ */
+export async function updateMapping(
+  db: D1Database,
+  id: string,
+  fields: { targetEmail: string | null; targetUpn: string | null; mappingStatus: MappingStatus; autoCreateTarget?: boolean },
 ): Promise<void> {
   await db
-    .prepare('UPDATE migration_users SET target_email = ?, target_upn = ?, mapping_status = ? WHERE id = ?')
-    .bind(fields.targetEmail, fields.targetUpn, fields.mappingStatus, id)
+    .prepare(
+      `UPDATE migration_users SET target_email = ?, target_upn = ?, mapping_status = ?,
+         auto_create_target = COALESCE(?, auto_create_target) WHERE id = ?`,
+    )
+    .bind(
+      fields.targetEmail,
+      fields.targetUpn,
+      fields.mappingStatus,
+      fields.autoCreateTarget === undefined ? null : fields.autoCreateTarget ? 1 : 0,
+      id,
+    )
     .run();
 }
 

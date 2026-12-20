@@ -14,29 +14,37 @@ pydantic v2 aliases (``alias_generator=to_camel`` + ``populate_by_name=True``).
 
 Any change here is a breaking change to the wire protocol — keep all three
 files (this, contracts.ts, api-spec.md) in sync.
+
+Browser-only shapes in contracts.ts (``MigrationUser``, ``CreateJobsResponse``,
+``CsvImportResponse``, ``TenantConnectionTest``, ``FreeTierBudget``,
+``ThroughputSeries``, ``PerUserReport``, ``AuditEntry``, ``CONFIG_BOUNDS``) are
+never sent to or from the engine and are not mirrored here.
 """
 
 from __future__ import annotations
 
-from enum import Enum
-from typing import Any, Optional
+from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 # --------------------------------------------------------------------------- #
 # Enums (mirror the TS string-literal unions)
+#
+# StrEnum (3.11+) members ARE their wire strings: ``str(JobStatus.RUNNING)`` and
+# f-strings render ``"running"``, and pydantic serialises the value unchanged.
 # --------------------------------------------------------------------------- #
 
 
-class TenantRole(str, Enum):
+class TenantRole(StrEnum):
     """Which side of the migration a tenant sits on."""
 
     SOURCE = "source"
     DESTINATION = "destination"
 
 
-class Workload(str, Enum):
+class Workload(StrEnum):
     """Migration workloads. v1 covers Exchange Online and OneDrive only."""
 
     EXCHANGE = "exchange"
@@ -46,7 +54,7 @@ class Workload(str, Enum):
 WORKLOADS: list[Workload] = [Workload.EXCHANGE, Workload.ONEDRIVE]
 
 
-class JobStatus(str, Enum):
+class JobStatus(StrEnum):
     """Job lifecycle status. A "job" is one user + one workload.
 
     The distinct terminal-failure states (``AUTH_EXPIRED``,
@@ -82,7 +90,22 @@ TERMINAL_STATUSES: frozenset[JobStatus] = frozenset(
 )
 
 
-class ItemStatus(str, Enum):
+# Distinct failure states (subset of TERMINAL_STATUSES).
+FAILURE_STATUSES: frozenset[JobStatus] = frozenset(
+    {
+        JobStatus.AUTH_EXPIRED,
+        JobStatus.PERMISSION_REVOKED,
+        JobStatus.QUOTA_EXCEEDED,
+        JobStatus.FAILED,
+    }
+)
+
+# States the control plane's retry endpoint accepts (failures + cancelled). A
+# retried job keeps its checkpoint, so the engine resumes where it stopped.
+RETRYABLE_STATUSES: frozenset[JobStatus] = FAILURE_STATUSES | {JobStatus.CANCELLED}
+
+
+class ItemStatus(StrEnum):
     """Per-item outcome for the skip-and-log record.
 
     Item-level failures never fail the whole job (SoW Phase 4).
@@ -92,7 +115,7 @@ class ItemStatus(str, Enum):
     FAILED = "failed"
 
 
-class MappingStatus(str, Enum):
+class MappingStatus(StrEnum):
     """Mapping state of a discovered/imported user before jobs are queued."""
 
     UNMAPPED = "unmapped"
@@ -100,6 +123,31 @@ class MappingStatus(str, Enum):
     AUTO_CREATE = "auto_create"
     PROVISIONED = "provisioned"
     INVALID = "invalid"
+
+
+class ApiErrorCode(StrEnum):
+    """``error.code`` values in the control plane's standard error envelope.
+
+    Mirrors ``ApiErrorCode`` in ``shared/contracts.ts``. The engine branches on
+    a few of them: ``budget_exhausted`` (pause), ``rate_limited`` (wait),
+    ``token_invalid_client`` (fail the job as ``auth_expired``, no retry) and
+    ``token_error`` (transient: back off and retry).
+    """
+
+    UNAUTHORIZED = "unauthorized"
+    FORBIDDEN = "forbidden"
+    CSRF = "csrf"
+    RATE_LIMITED = "rate_limited"
+    BUDGET_EXHAUSTED = "budget_exhausted"
+    NOT_FOUND = "not_found"
+    VALIDATION = "validation"
+    CONFLICT = "conflict"
+    GRAPH_ERROR = "graph_error"
+    # Transient Graph-token failure (Entra unreachable / 5xx / throttled): 502.
+    TOKEN_ERROR = "token_error"
+    # Entra rejected the tenant app credentials (bad/expired secret): 424.
+    TOKEN_INVALID_CLIENT = "token_invalid_client"
+    INTERNAL = "internal"
 
 
 # --------------------------------------------------------------------------- #
@@ -138,22 +186,26 @@ class Job(_WireModel):
     target_upn: str
     workload: Workload
     status: JobStatus
-    phase_text: Optional[str] = None
+    phase_text: str | None = None
     progress_current: int = 0
-    progress_total: Optional[int] = None
+    progress_total: int | None = None
     bytes_done: int = 0
-    bytes_total: Optional[int] = None
-    delta_token: Optional[str] = None
+    bytes_total: int | None = None
+    delta_token: str | None = None
     attempts: int = 0
-    error_class: Optional[str] = None
-    error_detail: Optional[str] = None
+    # Monotonic dispatch counter (bumped on create / retry / delta). A queue
+    # message whose ``dispatch_seq`` is lower is a stale redelivery. 0 = a
+    # control plane that predates the field (never treated as newer).
+    dispatch_seq: int = 0
+    error_class: str | None = None
+    error_detail: str | None = None
     created_at: str
     updated_at: str
-    started_at: Optional[str] = None
-    completed_at: Optional[str] = None
+    started_at: str | None = None
+    completed_at: str | None = None
     # Opaque engine-defined resume state. Present in the D1 `jobs.checkpoint`
     # column; the control plane returns it verbatim so the engine can resume.
-    checkpoint: Optional[dict[str, Any]] = None
+    checkpoint: dict[str, Any] | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -192,7 +244,7 @@ class VmTokenRequest(_WireModel):
 
     tenant_role: TenantRole
     # Always the app-only default. Defaulted here so callers rarely set it.
-    scope: Optional[str] = "https://graph.microsoft.com/.default"
+    scope: str | None = "https://graph.microsoft.com/.default"
 
 
 class VmTokenResponse(_WireModel):
@@ -211,13 +263,13 @@ class ProgressUpdate(_WireModel):
     """
 
     status: JobStatus
-    phase_text: Optional[str] = None
-    progress_current: Optional[int] = None
-    progress_total: Optional[int] = None
-    bytes_done: Optional[int] = None
-    bytes_total: Optional[int] = None
+    phase_text: str | None = None
+    progress_current: int | None = None
+    progress_total: int | None = None
+    bytes_done: int | None = None
+    bytes_total: int | None = None
     # Persist the delta token when a pass completes so incremental passes resume.
-    delta_token: Optional[str] = None
+    delta_token: str | None = None
 
 
 class CheckpointUpdate(_WireModel):
@@ -233,15 +285,15 @@ class StatusUpdate(_WireModel):
     """POST /api/vm/jobs/:id/status — explicit status transition."""
 
     status: JobStatus
-    error_class: Optional[str] = None
-    error_detail: Optional[str] = None
+    error_class: str | None = None
+    error_detail: str | None = None
 
 
 class ItemLogEntry(_WireModel):
     """A single item-level skip/fail record."""
 
     item_id: str
-    folder_path: Optional[str] = None
+    folder_path: str | None = None
     status: ItemStatus
     error_class: str
     error_detail: str

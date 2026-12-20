@@ -1,0 +1,53 @@
+/*
+ * Settings: the error summary and the sticky "unsaved changes" bar.
+ */
+.settings-errors__list {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-4);
+  list-style: disc;
+}
+.settings-errors__list a {
+  color: var(--color-primary-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font-weight: var(--fw-medium);
+}
+
+/* Sticks to the bottom of the viewport while the form runs past the screen. */
+.settings-savebar {
+  position: sticky;
+  inset-block-end: var(--space-4);
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--elevation-3);
+}
+.settings-savebar__count {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--color-text-primary);
+}
+
+/* Keep a focused field from scrolling underneath the bar (WCAG 2.4.11). */
+html:has(.settings-savebar) {
+  scroll-padding-block-end: 104px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .settings-savebar {
+    animation: settings-savebar-in var(--motion-fast) var(--ease);
+  }
+}
+@keyframes settings-savebar-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

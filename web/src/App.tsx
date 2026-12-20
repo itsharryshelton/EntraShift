@@ -1,31 +1,67 @@
 /**
  * App — router + auth gate. Every route except the sign-in screen requires an
  * authenticated session (SoW Phase 0: no unauthenticated route other than the
- * sign-in redirect). While the session loads we show a neutral splash; if
- * unauthenticated we render the SignIn screen regardless of the requested path.
+ * sign-in redirect). While the session loads we show the same splash that
+ * index.html paints before the bundle runs; if unauthenticated we render the
+ * SignIn screen regardless of the requested path.
+ *
+ * SignIn is bundled eagerly (it is the first thing most visits need); every
+ * console screen is its own lazy chunk, loaded behind AppShell's <Suspense>.
  */
+import { lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { RefreshCw } from 'lucide-react';
 import { AppShell } from './AppShell';
 import { SessionProvider, useSession } from './lib/session';
 import { ToastProvider } from './components/Toast';
 import { Logo } from './components/Logo';
-
+import { Banner } from './components/Banner';
+import { Button } from './components/Button';
 import { SignIn } from './screens/SignIn';
-import { Dashboard } from './screens/Dashboard';
-import { TenantConnections } from './screens/TenantConnections';
-import { UserDiscovery } from './screens/UserDiscovery';
-import { MappingProvisioning } from './screens/MappingProvisioning';
-import { MigrationMonitor } from './screens/MigrationMonitor';
-import { MigrationReports } from './screens/MigrationReports';
-import { AuditLog } from './screens/AuditLog';
-import { Settings } from './screens/Settings';
 
+const Dashboard = lazy(() => import('./screens/Dashboard').then((m) => ({ default: m.Dashboard })));
+const TenantConnections = lazy(() =>
+  import('./screens/TenantConnections').then((m) => ({ default: m.TenantConnections })),
+);
+const UserDiscovery = lazy(() =>
+  import('./screens/UserDiscovery').then((m) => ({ default: m.UserDiscovery })),
+);
+const MappingProvisioning = lazy(() =>
+  import('./screens/MappingProvisioning').then((m) => ({ default: m.MappingProvisioning })),
+);
+const MigrationMonitor = lazy(() =>
+  import('./screens/MigrationMonitor').then((m) => ({ default: m.MigrationMonitor })),
+);
+const MigrationReports = lazy(() =>
+  import('./screens/MigrationReports').then((m) => ({ default: m.MigrationReports })),
+);
+const AuditLog = lazy(() => import('./screens/AuditLog').then((m) => ({ default: m.AuditLog })));
+const Settings = lazy(() => import('./screens/Settings').then((m) => ({ default: m.Settings })));
+
+/** Same markup and look as the static splash in index.html, so the hand-off doesn't flicker. */
 function Splash() {
   return (
+    <div className="boot-splash" role="status">
+      <div className="boot-splash__inner">
+        <Logo size={32} withWordmark={false} />
+        <span>Loading EntraShift…</span>
+      </div>
+    </div>
+  );
+}
+
+/** EntraShift could not be reached at boot: say so and offer a retry. */
+function Unreachable({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
     <div className="signin">
-      <div className="row gap-3" aria-busy="true">
-        <Logo size={32} />
-        <span className="muted">Loading console…</span>
+      <div className="signin__card">
+        <Logo size={40} />
+        <Banner tone="error" title="Can't reach EntraShift">
+          {message} Your session may still be valid. Try again in a moment.
+        </Banner>
+        <Button variant="primary" leftIcon={RefreshCw} onClick={onRetry}>
+          Retry
+        </Button>
       </div>
     </div>
   );
@@ -33,14 +69,15 @@ function Splash() {
 
 /** Renders the authenticated shell, or the sign-in screen when unauthenticated. */
 function Gate() {
-  const { state } = useSession();
+  const { state, reload } = useSession();
 
   if (state.status === 'loading') return <Splash />;
-  if (state.status === 'unauthenticated') return <SignIn />;
-
-  // An authenticated engineer who is not in the MSP security group is rejected
-  // server-side at callback; if a stale session slips through, show sign-in.
-  if (!state.me.groupOk) return <SignIn forbidden />;
+  if (state.status === 'error') {
+    return <Unreachable message={state.message} onRetry={() => void reload()} />;
+  }
+  if (state.status === 'unauthenticated') return <SignIn expired={state.expired} />;
+  // Signed in but not in the MSP security group (403 forbidden from the Worker).
+  if (state.status === 'forbidden') return <SignIn forbidden />;
 
   return (
     <Routes>

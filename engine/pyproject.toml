@@ -45,16 +45,19 @@ packages = ["entrashift_engine"]
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-src = ["entrashift_engine", "tests"]
+src = [".", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "N", "UP", "B", "ASYNC", "C4", "SIM", "RUF"]
-# BLE001 (blind except) is used deliberately in the resilient loop / redaction
-# paths where a failure must never crash the engine — silenced at call sites.
-ignore = ["B008"]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101"]
+select = ["E", "F", "W", "I", "N", "UP", "B", "BLE", "ASYNC", "C4", "SIM", "RUF"]
+# BLE001 (blind except) is enabled so every deliberate catch-all is visible: the
+# resilient loop / redaction paths, where a failure must never crash the engine,
+# silence it at the call site with `# noqa: BLE001` and a reason.
+ignore = [
+    "B008",
+    # The typed Graph errors (AuthExpired, PermissionRevoked, QuotaExceeded) are
+    # named after the job statuses they map to; an `Error` suffix adds nothing.
+    "N818",
+]
 
 # --------------------------------------------------------------------------- #
 # mypy — strict-ish type checking
@@ -77,4 +80,5 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]

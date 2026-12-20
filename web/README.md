@@ -20,7 +20,11 @@ fall back to `index.html`; `/api/*` and `/auth/*` are handled by the Worker.
 
 ```
 web/
-├─ index.html                 # sets theme before paint (no FOUC)
+├─ index.html                 # no inline scripts (CSP script-src 'self')
+├─ public/
+│  ├─ theme-init.js            # sets the theme before paint (no FOUC); blocking <script src>
+│  └─ _headers                 # CSP + security headers for Workers Static Assets
+│                              #   (must match shared/securityHeaders.ts; see securityHeaders.test.ts)
 ├─ src/
 │  ├─ main.tsx                 # entry: fonts, tokens, styles, mount
 │  ├─ App.tsx                  # router + auth gate
@@ -30,13 +34,20 @@ web/
 │  │  ├─ global.css            # base reset, focus ring, reduced motion
 │  │  └─ app.css               # shell + page primitives
 │  ├─ lib/
-│  │  ├─ api.ts                # typed fetch client (matches api-spec.md)
+│  │  ├─ api.ts                # typed fetch client (matches api-spec.md):
+│  │  │                        #   CSRF, error envelope, 401/403/429 events, poll()
 │  │  ├─ theme.ts              # theme toggle/persist + reduced-motion
 │  │  ├─ format.ts             # bytes / UTC dates / durations
+│  │  ├─ validate.ts           # GUID / email / integer-range / date-range checks
+│  │  ├─ download.ts           # Blob downloads + Content-Disposition filenames
 │  │  ├─ session.tsx           # session context (GET /api/me)
-│  │  └─ useAsync.ts           # small data-loading hook
+│  │  ├─ useAsync.ts           # race-safe data-loading hook
+│  │  ├─ usePoll.ts            # polling hook (honours minPollIntervalSec)
+│  │  └─ useQueryState.ts      # filters synced to the URL query string
 │  ├─ components/              # design-system components (accessible)
-│  └─ screens/                 # the 9 screens (§8)
+│  ├─ screens/                 # the 9 screens (§8)
+│  └─ test/                    # Vitest setup + render helpers
+├─ vitest.config.ts            # jsdom test environment (extends vite.config.ts)
 ```
 
 ## Design system
@@ -72,7 +83,7 @@ Implemented strictly from [`../branding-guidelines.md`](../branding-guidelines.m
 ## Develop
 
 ```bash
-npm install
+npm ci
 npm run dev          # Vite dev server on :5173, proxies /api + /auth to :8787
 ```
 
@@ -88,3 +99,14 @@ npm run typecheck    # type-only check
 ```
 
 The Worker serves `web/dist`; deploy from `../worker` (see `worker/README.md`).
+
+## Test
+
+```bash
+npm test             # Vitest + React Testing Library (jsdom), single run
+npm run test:watch   # watch mode
+```
+
+Tests live next to the code (`*.test.ts(x)`). They mock `src/lib/api.ts`
+rather than a server, so no Worker is needed. `src/test/utils.tsx` provides
+`renderScreen()` (router + toast provider) and fetch-response helpers.

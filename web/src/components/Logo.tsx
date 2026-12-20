@@ -5,6 +5,10 @@
  *
  * The left node uses Entra Indigo, the shift arrow uses Shift Cyan (a non-text
  * accent, which is allowed — §5.2). Scales cleanly; min height 24px (§2.2).
+ *
+ * With the wordmark the SVG is decorative (aria-hidden) and the visible text
+ * names it, so "EntraShift" is announced once; mark-only, the SVG is an image
+ * named "EntraShift".
  */
 
 interface LogoProps {
@@ -36,8 +40,10 @@ export function Logo({ size = 28, withWordmark = true, onDark = false, className
         height={size}
         viewBox="0 0 40 40"
         fill="none"
-        role="img"
-        aria-label="EntraShift"
+        role={withWordmark ? undefined : 'img'}
+        aria-label={withWordmark ? undefined : 'EntraShift'}
+        aria-hidden={withWordmark ? true : undefined}
+        focusable="false"
         xmlns="http://www.w3.org/2000/svg"
       >
         {/* Source node (indigo, hollow bracket) */}

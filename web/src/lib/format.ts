@@ -2,7 +2,33 @@
  * Formatting helpers. All dates render in UTC (the whole system is UTC per
  * api-spec.md), so an engineer in any timezone reads the same timestamps the
  * audit log and D1 recorded.
+ *
+ * Intl formatters are expensive to construct, so the ones used per row/cell
+ * are created once here and reused. Intl.DurationFormat is deliberately not
+ * used: it drops the zero-padding ("12m 5s") our tables align on.
  */
+
+/** Shared number formatter (en-US grouping, matches existing copy). */
+const integerFormat = new Intl.NumberFormat('en-US');
+const decimalFormats = new Map<number, Intl.NumberFormat>();
+function decimalFormat(digits: number): Intl.NumberFormat {
+  let f = decimalFormats.get(digits);
+  if (!f) {
+    f = new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+      useGrouping: false,
+    });
+    decimalFormats.set(digits, f);
+  }
+  return f;
+}
+
+/**
+ * Shared collator for sorting text: case- and accent-insensitive, numeric
+ * aware ("item 2" < "item 10").
+ */
+export const textCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 /** Human-readable bytes (base-1024, IEC-ish but with familiar KB/MB/GB labels). */
 export function formatBytes(bytes: number | null | undefined, digits = 1): string {
@@ -16,7 +42,7 @@ export function formatBytes(bytes: number | null | undefined, digits = 1): strin
   const value = bytes / Math.pow(1024, i);
   // Whole bytes never need a decimal.
   const d = i === 0 ? 0 : digits;
-  return `${value.toFixed(d)} ${units[i]}`;
+  return `${decimalFormat(d).format(value)} ${units[i]}`;
 }
 
 /** Full UTC timestamp, e.g. "2026-07-09 14:32:05 UTC". */
@@ -40,11 +66,14 @@ export function formatDateUtc(iso: string | null | undefined): string {
 }
 
 /** Relative "time ago" for recent events (falls back to absolute > 30d). */
-export function formatRelative(iso: string | null | undefined): string {
+export function formatRelative(
+  iso: string | Date | null | undefined,
+  now: number = Date.now(),
+): string {
   if (!iso) return '—';
-  const then = new Date(iso).getTime();
+  const then = (iso instanceof Date ? iso : new Date(iso)).getTime();
   if (Number.isNaN(then)) return '—';
-  const diff = Date.now() - then;
+  const diff = now - then;
   const sec = Math.round(diff / 1000);
   if (sec < 45) return 'just now';
   const min = Math.round(sec / 60);
@@ -53,7 +82,7 @@ export function formatRelative(iso: string | null | undefined): string {
   if (hr < 24) return `${hr}h ago`;
   const day = Math.round(hr / 24);
   if (day <= 30) return `${day}d ago`;
-  return formatDateUtc(iso);
+  return formatDateUtc(new Date(then).toISOString());
 }
 
 /** Duration in seconds → "1h 12m 05s" / "12m 05s" / "45s". */
@@ -71,7 +100,7 @@ export function formatDuration(seconds: number | null | undefined): string {
 /** Integer with thousands separators, e.g. 1242 → "1,242". */
 export function formatCount(n: number | null | undefined): string {
   if (n == null || Number.isNaN(n)) return '—';
-  return n.toLocaleString('en-US');
+  return integerFormat.format(n);
 }
 
 /** Percentage 0–100 given current/total; returns null when total is unknown. */
@@ -79,7 +108,7 @@ export function toPercent(
   current: number,
   total: number | null | undefined,
 ): number | null {
-  if (!total || total <= 0) return null;
+  if (!total || total <= 0 || !Number.isFinite(current)) return null;
   return Math.min(100, Math.max(0, Math.round((current / total) * 100)));
 }
 

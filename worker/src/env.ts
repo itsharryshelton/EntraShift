@@ -42,6 +42,12 @@ export interface Env {
   MIN_POLL_INTERVAL_SEC: string;
   CF_ACCESS_TEAM_DOMAIN: string;
   CF_ACCESS_AUD: string;
+  /**
+   * Optional comma-separated allow-list of Cloudflare Access service-token Client IDs
+   * (`common_name` claim) accepted on /api/vm/*. Empty = any service token admitted by the
+   * Access application's policy.
+   */
+  CF_ACCESS_SERVICE_TOKEN_IDS?: string;
 
   /**
    * ⚠️ DEV ONLY. When exactly "true" AND the request is on localhost, the Entra SSO handshake

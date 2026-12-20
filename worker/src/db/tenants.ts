@@ -69,30 +69,54 @@ export async function getByRole(db: D1Database, role: TenantRole): Promise<Tenan
 
 export interface SecretMaterial {
   id: string;
+  role: TenantRole;
   tenantId: string;
   clientId: string;
   ciphertext: string;
   iv: string;
 }
 
+const SECRET_COLS = 'id, role, tenant_id, client_id, secret_ciphertext, secret_iv';
+type SecretRow = Pick<TenantRowRaw, 'id' | 'role' | 'tenant_id' | 'client_id' | 'secret_ciphertext' | 'secret_iv'>;
+
+function mapSecret(raw: SecretRow): SecretMaterial {
+  return {
+    id: raw.id,
+    role: raw.role as TenantRole,
+    tenantId: raw.tenant_id,
+    clientId: raw.client_id,
+    ciphertext: raw.secret_ciphertext,
+    iv: raw.secret_iv,
+  };
+}
+
 /** Secret material for transient decryption ONLY. Never return this to the browser. */
 export async function getSecretMaterial(db: D1Database, role: TenantRole): Promise<SecretMaterial | null> {
-  const raw = await db
-    .prepare('SELECT id, tenant_id, client_id, secret_ciphertext, secret_iv FROM tenants WHERE role = ?')
-    .bind(role)
-    .first<Pick<TenantRowRaw, 'id' | 'tenant_id' | 'client_id' | 'secret_ciphertext' | 'secret_iv'>>();
-  if (!raw) return null;
-  return { id: raw.id, tenantId: raw.tenant_id, clientId: raw.client_id, ciphertext: raw.secret_ciphertext, iv: raw.secret_iv };
+  const raw = await db.prepare(`SELECT ${SECRET_COLS} FROM tenants WHERE role = ?`).bind(role).first<SecretRow>();
+  return raw ? mapSecret(raw) : null;
 }
 
 /** As above, keyed by tenant row id (used by the connection-test route). */
 export async function getSecretMaterialById(db: D1Database, id: string): Promise<SecretMaterial | null> {
-  const raw = await db
-    .prepare('SELECT id, tenant_id, client_id, secret_ciphertext, secret_iv FROM tenants WHERE id = ?')
-    .bind(id)
-    .first<Pick<TenantRowRaw, 'id' | 'tenant_id' | 'client_id' | 'secret_ciphertext' | 'secret_iv'>>();
-  if (!raw) return null;
-  return { id: raw.id, tenantId: raw.tenant_id, clientId: raw.client_id, ciphertext: raw.secret_ciphertext, iv: raw.secret_iv };
+  const raw = await db.prepare(`SELECT ${SECRET_COLS} FROM tenants WHERE id = ?`).bind(id).first<SecretRow>();
+  return raw ? mapSecret(raw) : null;
+}
+
+/**
+ * Replace a legacy (pre-AAD) ciphertext with its AAD-bound re-encryption — only if the row still
+ * holds exactly the ciphertext we decrypted (no lost update against a concurrent rotation).
+ */
+export async function upgradeCiphertext(
+  db: D1Database,
+  id: string,
+  oldCiphertext: string,
+  ciphertext: string,
+  iv: string,
+): Promise<void> {
+  await db
+    .prepare('UPDATE tenants SET secret_ciphertext = ?, secret_iv = ? WHERE id = ? AND secret_ciphertext = ?')
+    .bind(ciphertext, iv, id, oldCiphertext)
+    .run();
 }
 
 export interface UpsertTenantInput {
@@ -120,7 +144,8 @@ export async function upsert(db: D1Database, t: UpsertTenantInput): Promise<void
          secret_iv = excluded.secret_iv,
          secret_expiry = excluded.secret_expiry,
          display_name = excluded.display_name,
-         status = 'disconnected'`,
+         status = 'disconnected',
+         last_tested_at = NULL`,
     )
     .bind(t.id, t.role, t.tenantId, t.clientId, t.secretCiphertext, t.secretIv, t.secretExpiry, t.displayName, t.createdAt)
     .run();

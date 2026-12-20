@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import os
 from abc import ABC, abstractmethod
-from typing import Optional
 
 # Canonical secret names (Key Vault secret names must match, dashes only).
 SECRET_ACCESS_CLIENT_ID = "cf-access-client-id"
@@ -45,21 +44,35 @@ class SecretsProvider(ABC):
         """Return the secret value for ``name`` or raise ``KeyError``."""
         raise NotImplementedError
 
+    def invalidate(self, name: str) -> None:  # noqa: B027 - optional hook
+        """Forget any cached value for ``name`` (called after the credential
+        was rejected, so a rotated secret is re-read). No-op by default."""
+
 
 class EnvSecrets(SecretsProvider):
     """Local-dev fallback: read secrets from environment variables / ``.env``.
 
     NOT for production use — environment variables are visible to the process
     tree and can leak into crash dumps. Use ``KeyVaultSecrets`` on the VM.
+
+    The process environment wins; otherwise the value is read from the ``.env``
+    file. (pydantic-settings reads ``.env`` for ``Settings`` but does not
+    export it, so without this the documented ``.env`` workflow never found
+    the CF_* secrets.)
     """
+
+    def __init__(self, env_file: str | None = ".env") -> None:
+        self._file_values: dict[str, str | None] = {}
+        if env_file and os.path.exists(env_file):
+            from dotenv import dotenv_values
+
+            self._file_values = dict(dotenv_values(env_file))
 
     async def get(self, name: str) -> str:
         env_name = _ENV_NAMES.get(name, name.replace("-", "_").upper())
-        value = os.environ.get(env_name)
+        value = os.environ.get(env_name) or self._file_values.get(env_name)
         if not value:
-            raise KeyError(
-                f"secret {name!r} not found (env var {env_name!r} is unset)"
-            )
+            raise KeyError(f"secret {name!r} not found (env var {env_name!r} is unset)")
         return value
 
 
@@ -78,7 +91,7 @@ class KeyVaultSecrets(SecretsProvider):
     def __init__(self, vault_url: str, cache_ttl_sec: int = 300) -> None:
         self._vault_url = vault_url
         self._cache_ttl_sec = cache_ttl_sec
-        self._client: Optional[object] = None
+        self._client: object | None = None
         self._cache: dict[str, tuple[float, str]] = {}
 
     def _ensure_client(self) -> object:
@@ -95,6 +108,9 @@ class KeyVaultSecrets(SecretsProvider):
         credential = DefaultAzureCredential()
         self._client = SecretClient(vault_url=self._vault_url, credential=credential)
         return self._client
+
+    def invalidate(self, name: str) -> None:
+        self._cache.pop(name, None)
 
     async def get(self, name: str) -> str:
         import time
@@ -118,7 +134,7 @@ class KeyVaultSecrets(SecretsProvider):
 
 
 def build_secrets_provider(
-    provider: str, vault_url: Optional[str], cache_ttl_sec: int
+    provider: str, vault_url: str | None, cache_ttl_sec: int
 ) -> SecretsProvider:
     """Factory: ``'keyvault'`` -> Key Vault, anything else -> env fallback."""
     if provider == "keyvault":

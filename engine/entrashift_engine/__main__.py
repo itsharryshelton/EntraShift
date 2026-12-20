@@ -9,16 +9,15 @@ over).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 from .worker import run_engine
 
 
 def main() -> None:
-    try:
+    # Graceful: the signal handler already asked the loop to stop.
+    with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(run_engine())
-    except KeyboardInterrupt:
-        # Graceful: the signal handler already asked the loop to stop.
-        pass
 
 
 if __name__ == "__main__":

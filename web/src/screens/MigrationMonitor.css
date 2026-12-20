@@ -1,0 +1,200 @@
+/*
+ * Migration Monitor. The screen is its own size container so the toolbar and
+ * the attention rows adapt to the space the screen actually has (sidebar
+ * open or collapsed), not the viewport. The grid itself never reflows: it
+ * scrolls horizontally inside DataGrid's region.
+ */
+.monitor {
+  container: monitor / inline-size;
+}
+
+/* ---- Toolbar ---- */
+.monitor-toolbar {
+  margin-bottom: 0;
+}
+.monitor-search {
+  inline-size: 260px;
+}
+.monitor-chip {
+  display: inline-flex;
+  cursor: default;
+}
+@container monitor (width < 720px) {
+  .monitor-search {
+    inline-size: 100%;
+  }
+}
+
+/* ---- Needs attention ---- */
+.monitor-attention {
+  border-inline-start: 3px solid var(--color-error);
+}
+.monitor-attention__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.monitor-attention__row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-6);
+}
+.monitor-attention__row + .monitor-attention__row {
+  border-top: 1px solid var(--color-border);
+}
+.monitor-attention__icon {
+  display: inline-flex;
+  padding-top: 2px;
+  color: var(--color-error-text);
+}
+.monitor-attention__body {
+  min-inline-size: 0;
+}
+.monitor-attention__title {
+  font-size: var(--fs-base);
+  font-weight: var(--fw-bold);
+  color: var(--color-text-primary);
+}
+.monitor-attention__hint {
+  margin-top: 2px;
+  font-size: var(--fs-sm);
+  color: var(--color-text-secondary);
+  max-inline-size: 75ch;
+}
+.monitor-attention__users {
+  margin-top: var(--space-1);
+  font-size: var(--fs-xs);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+.monitor-attention__actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.monitor-attention__more {
+  padding: var(--space-2) var(--space-6) var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+@container monitor (width < 640px) {
+  .monitor-attention__row {
+    grid-template-columns: auto 1fr;
+  }
+  .monitor-attention__actions {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}
+
+/* ---- Bulk result ---- */
+.monitor-bulk-result__list {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-4);
+}
+.monitor-bulk-result__list li + li {
+  margin-top: 2px;
+}
+.monitor-bulk-result__user {
+  font-weight: var(--fw-medium);
+}
+.monitor-bulk-result__skipped {
+  margin-top: var(--space-1);
+}
+
+/* ---- Grid cells (rows ≈ 44–48px) ---- */
+.monitor-user {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  max-inline-size: 32ch;
+  line-height: 1.3;
+}
+/* Emails / UPNs are Inter, not mono (C14). */
+.monitor-user__source {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.monitor-user__target {
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.monitor-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+}
+.monitor-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  inline-size: 160px;
+}
+.monitor-progress__text {
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+.monitor-phase {
+  display: block;
+  max-inline-size: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  color: var(--color-text-secondary);
+}
+.monitor-phase--error {
+  color: var(--color-error-text);
+}
+.monitor-updated {
+  font-size: var(--fs-sm);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+.monitor-actions {
+  display: inline-flex;
+  gap: var(--space-1);
+  justify-content: flex-end;
+}
+
+/* Expanded error detail. */
+.monitor-detail {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-4);
+  font-size: var(--fs-sm);
+  max-inline-size: 100ch;
+}
+.monitor-detail dt {
+  color: var(--color-text-secondary);
+}
+.monitor-detail__text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-error-text);
+}
+
+/* ---- Pager ---- */
+.monitor-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-6);
+  border-top: 1px solid var(--color-border);
+  font-size: var(--fs-sm);
+  color: var(--color-text-secondary);
+}
+.monitor-pager__range {
+  margin-inline-end: auto;
+}

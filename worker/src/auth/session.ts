@@ -1,7 +1,10 @@
 /**
  * Server-side sessions (SoW Phase 0).
  *
- * Cookie: `es_session` — HttpOnly, Secure, SameSite=Strict, Path=/, Max-Age ≤ 8h.
+ * Cookie: `__Host-es_session` — HttpOnly, Secure, SameSite=Strict, Path=/, no Domain, Max-Age ≤ 8h.
+ * The `__Host-` prefix makes browsers refuse the cookie unless it was set by this exact origin over
+ * HTTPS with Path=/ and no Domain — a sibling subdomain cannot plant or overwrite it (session
+ * fixation / cookie tossing).
  * The cookie carries a high-entropy random token; only its SHA-256 hash is persisted as the
  * session row id, so a D1 read never yields a usable cookie. A per-session CSRF token guards
  * all state-changing (non-GET) UI requests.
@@ -14,7 +17,7 @@ import * as sessionsDb from '../db/sessions';
 import { opaqueToken, sha256Hex } from '../lib/ids';
 import { isoInSeconds, nowIso } from '../lib/time';
 
-export const SESSION_COOKIE = 'es_session';
+export const SESSION_COOKIE = '__Host-es_session';
 const MAX_TTL_SECONDS = 8 * 60 * 60; // hard 8h ceiling regardless of config.
 
 function ttlSeconds(env: Env): number {
@@ -62,8 +65,7 @@ export async function createSession(
     expiresAt,
   };
   await sessionsDb.createSession(env.DB, record);
-  // Opportunistic cleanup of expired rows (keeps the table small on the free tier).
-  await sessionsDb.deleteExpiredSessions(env.DB, createdAt);
+  // Expired rows are pruned by the scheduled maintenance job (src/scheduled.ts), not per login.
   return { rawToken, csrfToken, expiresAt };
 }
 

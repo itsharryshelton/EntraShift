@@ -1,21 +1,29 @@
 /**
  * Screen 3 — Tenant Connections (branding §8.3, SoW Phase 1).
  *
- * Source/destination setup with the dual-state StatusCard (§5.1), a connection
- * test that renders a per-scope pass/fail consent checklist, and secret rotation.
+ * One column per tenant (source, destination): the dual-state StatusCard
+ * (§5.1, display name first, GUIDs in the details) with Test / Rotate /
+ * Disconnect, and under it that tenant's per-scope consent checklist from the
+ * last connection test. The Worker keeps only `lastTestedAt`, so the per-scope
+ * result is cached per tenant id in sessionStorage (tenants/testResultCache.ts)
+ * and the card says honestly when no detail is available.
+ *
+ * Disconnect needs the tenant's display name (or its GUID when there is no
+ * name) typed to confirm. Failures inside a dialog are reported in the dialog.
  *
  * SECURITY (org policy + SoW Phase 0): the client secret is a write-only field.
  * It is POSTed once to the Worker (which AES-256-GCM envelope-encrypts it in D1)
  * and is NEVER read back — there is no reveal, only masked metadata + expiry.
- * Nothing sensitive is retained in the browser.
+ * Nothing sensitive is retained in the browser (the cached test result holds
+ * scope names and grant flags only).
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   CheckCircle2,
   XCircle,
   PlugZap,
   RefreshCw,
-  Trash2,
+  Unplug,
   KeyRound,
   ShieldQuestion,
 } from 'lucide-react';
@@ -29,22 +37,57 @@ import {
   ConfirmModal,
   Banner,
   Icon,
+  Time,
   useToast,
+  useModalClose,
+  useFocusFirstInvalid,
 } from '../components';
 import { useAsync } from '../lib/useAsync';
 import {
   tenants as tenantsApi,
-  ApiError,
+  describeError,
   type TenantSummary,
   type TenantTestResult,
 } from '../lib/api';
-import { formatDateTimeUtc } from '../lib/format';
+import { isGuid, todayUtc } from '../lib/validate';
 import type { TenantRole } from '@shared/contracts';
+import {
+  clearCachedTest,
+  isSupersededBy,
+  readCachedTest,
+  writeCachedTest,
+  type CachedTest,
+} from './tenants/testResultCache';
+import './TenantConnections.css';
 
-const ROLE_TITLE: Record<TenantRole, string> = {
-  source: 'Source Tenant',
-  destination: 'Destination Tenant',
+const ROLES: TenantRole[] = ['source', 'destination'];
+
+const ROLE_LABEL: Record<TenantRole, string> = {
+  source: 'source tenant',
+  destination: 'destination tenant',
 };
+
+/** The tenant's display name, or null when Entra hasn't reported one. */
+export function tenantName(t: Pick<TenantSummary, 'displayName'>): string | null {
+  return t.displayName?.trim() || null;
+}
+
+/**
+ * What the engineer types to confirm a disconnect: the display name they
+ * recognise, or the tenant GUID when there is no name.
+ */
+export function disconnectPhrase(t: Pick<TenantSummary, 'displayName' | 'tenantId'>): string {
+  return tenantName(t) ?? t.tenantId;
+}
+
+/** "Contoso Ltd" or, without a name, "the source tenant". */
+function nameOrRole(t: TenantSummary): string {
+  return tenantName(t) ?? `the ${ROLE_LABEL[t.role]}`;
+}
+
+function capitalise(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
 
 export function TenantConnections() {
   const toast = useToast();
@@ -56,156 +99,170 @@ export function TenantConnections() {
   const [connectRole, setConnectRole] = useState<TenantRole | null>(null);
   const [rotateTenant, setRotateTenant] = useState<TenantSummary | null>(null);
   const [disconnectTenant, setDisconnectTenant] = useState<TenantSummary | null>(null);
-  const [testResults, setTestResults] = useState<Record<string, TenantTestResult>>({});
+  const [disconnectError, setDisconnectError] = useState<string | null>(null);
+  // Cached per tenant id in sessionStorage; this state mirrors it for rendering.
+  const [testResults, setTestResults] = useState<Record<string, CachedTest | null>>({});
   const [testing, setTesting] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const byRole = (role: TenantRole) => data?.find((t) => t.role === role) ?? null;
 
+  const cachedFor = (id: string): CachedTest | null =>
+    id in testResults ? (testResults[id] ?? null) : readCachedTest(id);
+
+  const forgetTest = (id: string) => {
+    clearCachedTest(id);
+    setTestResults((prev) => ({ ...prev, [id]: null }));
+  };
+
   const runTest = async (t: TenantSummary) => {
     setTesting(t.id);
+    const who = capitalise(nameOrRole(t));
     try {
       const result = await tenantsApi.test(t.id);
-      setTestResults((prev) => ({ ...prev, [t.id]: result }));
+      const entry = writeCachedTest(t.id, result);
+      setTestResults((prev) => ({ ...prev, [t.id]: entry }));
       if (result.tokenAcquired && result.missingConsents.length === 0) {
-        toast.success(`${ROLE_TITLE[t.role]} connection verified.`, 'Connection test passed');
+        toast.success(`${who}: every required permission is granted.`, 'Connection test passed');
       } else {
         toast.error(
-          result.missingConsents.length
-            ? `${result.missingConsents.length} required consent(s) missing.`
-            : 'Token acquisition failed. Check tenant/client IDs and secret.',
+          result.tokenAcquired
+            ? `${who}: ${result.missingConsents.length} required permission${result.missingConsents.length === 1 ? ' is' : 's are'} missing admin consent.`
+            : result.errorCode === 'token_invalid_client'
+              ? `${who}: Entra ID rejected the client secret. Rotate the secret, then test again.`
+              : `${who}: Entra ID could not issue a token right now. Try the test again shortly.`,
           'Connection test found issues',
         );
       }
       reload();
     } catch (e) {
-      toast.error(
-        e instanceof ApiError ? e.message : 'Connection test could not run.',
-        'Test failed',
-      );
+      toast.error(describeError(e, 'Connection test could not run.'), 'Test failed');
     } finally {
       setTesting(null);
     }
   };
 
+  const openDisconnect = (t: TenantSummary) => {
+    setDisconnectError(null);
+    setDisconnectTenant(t);
+  };
+
+  const closeDisconnect = () => {
+    setDisconnectTenant(null);
+    setDisconnectError(null);
+  };
+
   const doDisconnect = async () => {
-    if (!disconnectTenant) return;
-    setBusyId(disconnectTenant.id);
+    const target = disconnectTenant;
+    if (!target) return;
+    setBusyId(target.id);
+    setDisconnectError(null);
     try {
-      await tenantsApi.disconnect(disconnectTenant.id);
-      toast.success(`${ROLE_TITLE[disconnectTenant.role]} disconnected.`);
-      setDisconnectTenant(null);
-      setTestResults((prev) => {
-        const next = { ...prev };
-        delete next[disconnectTenant.id];
-        return next;
-      });
+      await tenantsApi.disconnect(target.id);
+      toast.success(`${capitalise(nameOrRole(target))} disconnected.`);
+      closeDisconnect();
+      forgetTest(target.id);
       reload();
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Disconnect failed.');
+      setDisconnectError(describeError(e, 'The tenant could not be disconnected. Nothing was changed.'));
     } finally {
       setBusyId(null);
     }
   };
 
+  const initialLoad = loading && !data;
+
   return (
     <div className="section-gap">
       <PageHeader
         title="Tenant Connections"
-        description="Link the source and destination Microsoft 365 tenants via multi-tenant App Registrations (application permissions + admin consent). Least-privilege scopes only — no global admin credentials."
+        description="Connect the source and destination Microsoft 365 tenants through App Registrations with admin-consented application permissions. Least-privilege scopes only, never global admin credentials."
       />
 
       {error && (
-        <Banner tone="error" title="Could not load tenants">
-          The control plane is unreachable. Connection metadata will appear once it
-          responds.
+        <Banner
+          tone="error"
+          title="Could not load tenants"
+          action={
+            <Button variant="secondary" size="sm" leftIcon={RefreshCw} onClick={reload}>
+              Retry
+            </Button>
+          }
+        >
+          {describeError(error, 'The EntraShift service could not be reached.')} Connection
+          actions are disabled until the current state is known.
         </Banner>
       )}
 
-      <div className="grid-cards grid-2">
-        {(['source', 'destination'] as TenantRole[]).map((role) => {
+      <div className="tenants-grid">
+        {ROLES.map((role) => {
           const t = byRole(role);
-          const status = t?.status ?? 'disconnected';
+          // Never show "disconnected" (and a Connect button) while the real
+          // state is unknown — that invites connecting a second tenant.
+          const status =
+            initialLoad || (error && !data) ? 'loading' : (t?.status ?? 'disconnected');
           return (
-            <StatusCard
-              key={role}
-              role={role}
-              status={loading && !t ? 'disconnected' : status}
-              tenantId={t?.tenantId}
-              clientId={t?.clientId}
-              secretExpiry={t?.secretExpiry}
-              lastTestedAt={t?.lastTestedAt}
-              action={
-                t ? (
-                  <>
+            <div className="tenants-col" key={role}>
+              <StatusCard
+                role={role}
+                status={status}
+                displayName={t?.displayName}
+                tenantId={t?.tenantId}
+                clientId={t?.clientId}
+                secretExpiry={t?.secretExpiry}
+                lastTestedAt={t?.lastTestedAt}
+                action={
+                  t ? (
+                    <div className="tenant-actions">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        leftIcon={RefreshCw}
+                        loading={testing === t.id}
+                        loadingLabel="Testing…"
+                        onClick={() => void runTest(t)}
+                      >
+                        Test
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leftIcon={KeyRound}
+                        onClick={() => setRotateTenant(t)}
+                      >
+                        Rotate
+                      </Button>
+                      <Button
+                        variant="danger-ghost"
+                        size="sm"
+                        leftIcon={Unplug}
+                        className="tenant-actions__end"
+                        onClick={() => openDisconnect(t)}
+                      >
+                        Disconnect
+                      </Button>
+                    </div>
+                  ) : (
                     <Button
-                      variant="secondary"
+                      variant="primary"
                       size="sm"
-                      leftIcon={RefreshCw}
-                      loading={testing === t.id}
-                      loadingLabel="Testing…"
-                      onClick={() => void runTest(t)}
+                      leftIcon={PlugZap}
+                      onClick={() => setConnectRole(role)}
                     >
-                      Test
+                      Connect {ROLE_LABEL[role]}
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      leftIcon={KeyRound}
-                      onClick={() => setRotateTenant(t)}
-                    >
-                      Rotate
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      leftIcon={Trash2}
-                      onClick={() => setDisconnectTenant(t)}
-                    >
-                      Disconnect
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    leftIcon={PlugZap}
-                    onClick={() => setConnectRole(role)}
-                  >
-                    Connect {ROLE_TITLE[role]}
-                  </Button>
-                )
-              }
-            />
-          );
-        })}
-      </div>
+                  )
+                }
+              />
 
-      {/* Consent checklists from the most recent test */}
-      <div className="grid-cards grid-2">
-        {(['source', 'destination'] as TenantRole[]).map((role) => {
-          const t = byRole(role);
-          const result = t ? testResults[t.id] : undefined;
-          return (
-            <Card
-              key={role}
-              title={`${ROLE_TITLE[role]} — permission consent`}
-              subtitle={
-                t?.lastTestedAt
-                  ? `Last tested ${formatDateTimeUtc(t.lastTestedAt)}`
-                  : 'Run a connection test to verify admin-consented scopes'
-              }
-            >
-              {result ? (
-                <ConsentChecklist result={result} />
-              ) : (
-                <div className="row gap-2 muted text-sm">
-                  <Icon icon={ShieldQuestion} size={16} />
-                  No test results yet. Use “Test” to acquire an app-only token and
-                  probe required Graph scopes.
-                </div>
+              {t && status !== 'loading' && (
+                <ConsentCard
+                  tenant={t}
+                  cached={cachedFor(t.id)}
+                  onRotate={() => setRotateTenant(t)}
+                />
               )}
-            </Card>
+            </div>
           );
         })}
       </div>
@@ -226,6 +283,8 @@ export function TenantConnections() {
           tenant={rotateTenant}
           onClose={() => setRotateTenant(null)}
           onRotated={() => {
+            // The cached result described the old secret.
+            forgetTest(rotateTenant.id);
             setRotateTenant(null);
             reload();
           }}
@@ -234,34 +293,117 @@ export function TenantConnections() {
 
       <ConfirmModal
         open={Boolean(disconnectTenant)}
-        onClose={() => setDisconnectTenant(null)}
+        onClose={closeDisconnect}
         onConfirm={doDisconnect}
-        loading={busyId === disconnectTenant?.id}
+        loading={Boolean(disconnectTenant) && busyId === disconnectTenant?.id}
         title="Disconnect tenant"
         confirmLabel="Disconnect tenant"
-        typedConfirmation={disconnectTenant?.tenantId}
+        dismissLabel="Keep connected"
+        typedConfirmation={disconnectTenant ? disconnectPhrase(disconnectTenant) : undefined}
+        error={disconnectError}
         consequence={
-          <>
-            Disconnecting the <strong>{disconnectTenant && ROLE_TITLE[disconnectTenant.role]}</strong>{' '}
-            permanently removes its encrypted client secret and connection metadata
-            from D1. Any queued or running jobs for this tenant will fail on their
-            next token request. This cannot be undone.
-          </>
+          disconnectTenant && (
+            <>
+              Disconnecting{' '}
+              <strong>{tenantName(disconnectTenant) ?? `the ${ROLE_LABEL[disconnectTenant.role]}`}</strong>{' '}
+              ({tenantName(disconnectTenant) ? `${ROLE_LABEL[disconnectTenant.role]}, ` : ''}
+              <span className="mono text-xs">{disconnectTenant.tenantId}</span>) permanently deletes
+              its stored client secret and connection details. Queued or running migration jobs
+              that use this tenant fail at their next sign-in to Microsoft. This cannot be undone.
+            </>
+          )
         }
       />
     </div>
   );
 }
 
-function ConsentChecklist({ result }: { result: TenantTestResult }) {
+/** Per-tenant consent checklist, in the tenant's own column. */
+function ConsentCard({
+  tenant,
+  cached,
+  onRotate,
+}: {
+  tenant: TenantSummary;
+  cached: CachedTest | null;
+  onRotate: () => void;
+}) {
+  const superseded = cached ? isSupersededBy(cached, tenant.lastTestedAt) : false;
+  const showResult = cached && !superseded;
+  return (
+    <Card
+      headingLevel={3}
+      className="tenant-consent"
+      title="Permission consent"
+      subtitle={
+        showResult ? (
+          <>
+            Tested <Time value={cached.testedAt} /> in this tab
+          </>
+        ) : tenant.lastTestedAt ? (
+          <>
+            Last tested <Time value={tenant.lastTestedAt} />
+          </>
+        ) : (
+          'Not tested yet'
+        )
+      }
+    >
+      {showResult ? (
+        <ConsentChecklist result={cached.result} onRotate={onRotate} />
+      ) : (
+        <p className="row gap-2 muted text-sm tenant-consent__empty">
+          <Icon icon={ShieldQuestion} size={16} />
+          {tenant.lastTestedAt
+            ? 'Per-scope detail is only kept for tests run in this browser tab. Run Test again to see it.'
+            : 'Run Test to sign in as the app and check each required Microsoft Graph permission.'}
+        </p>
+      )}
+    </Card>
+  );
+}
+
+export function ConsentChecklist({
+  result,
+  onRotate,
+}: {
+  result: TenantTestResult;
+  onRotate?: () => void;
+}) {
+  const invalidClient = result.errorCode === 'token_invalid_client';
   return (
     <div className="stack gap-3">
-      {!result.tokenAcquired && (
-        <Banner tone="error" title="Token acquisition failed">
-          {result.message ??
-            'The Worker could not acquire an app-only token. Verify the tenant ID, client ID, and client secret.'}
-        </Banner>
-      )}
+      {!result.tokenAcquired &&
+        (invalidClient ? (
+          <Banner
+            tone="error"
+            title="Client secret rejected — rotate it"
+            action={
+              onRotate && (
+                <Button variant="secondary" size="sm" leftIcon={KeyRound} onClick={onRotate}>
+                  Rotate secret
+                </Button>
+              )
+            }
+          >
+            Entra ID refused the stored credentials: the client secret is wrong or has expired,
+            or the app registration no longer exists in this tenant. Create a new client secret
+            on the App Registration, rotate it here, then run the test again. Migration jobs for
+            this tenant fail with <span className="mono text-xs">auth_expired</span> until then.
+            {result.message && (
+              <span className="mono text-xs" style={{ display: 'block', marginTop: 'var(--space-2)' }}>
+                {result.message}
+              </span>
+            )}
+          </Banner>
+        ) : (
+          <Banner tone="error" title="Token acquisition failed">
+            {result.message ??
+              'The Worker could not acquire an app-only token. Verify the tenant ID, client ID, and client secret.'}
+            {result.errorCode === 'token_error' &&
+              ' This looks temporary (Entra ID unavailable or throttling) — test again shortly.'}
+          </Banner>
+        ))}
       <ul className="scope-list">
         {result.scopes.map((s) => (
           <li key={s.scope}>
@@ -269,10 +411,11 @@ function ConsentChecklist({ result }: { result: TenantTestResult }) {
               icon={s.granted ? CheckCircle2 : XCircle}
               size={16}
               color={
-                s.granted ? 'var(--color-success)' : 'var(--color-error)'
+                s.granted ? 'var(--color-success-text)' : 'var(--color-error-text)'
               }
             />
             <span className="scope-list__scope">{s.scope}</span>
+            <span className="sr-only">{s.granted ? ' — granted' : ' — not granted'}</span>
             {s.purpose && <span className="scope-list__purpose">{s.purpose}</span>}
           </li>
         ))}
@@ -288,6 +431,45 @@ function ConsentChecklist({ result }: { result: TenantTestResult }) {
 }
 
 /* ---- Connect modal (create tenant) ---- */
+export function validateConnectForm(v: {
+  tenantId: string;
+  clientId: string;
+  clientSecret: string;
+  secretExpiry: string;
+}): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if (!isGuid(v.tenantId)) {
+    errors.tenantId = 'Enter the Directory (tenant) ID as a GUID, e.g. 00000000-0000-0000-0000-000000000000.';
+  }
+  if (!isGuid(v.clientId)) {
+    errors.clientId = 'Enter the Application (client) ID as a GUID.';
+  } else if (isGuid(v.tenantId) && v.clientId.trim().toLowerCase() === v.tenantId.trim().toLowerCase()) {
+    errors.clientId = 'The client ID is the same as the tenant ID — copy the Application (client) ID instead.';
+  }
+  if (isGuid(v.clientSecret)) {
+    // A GUID here is almost always the secret's ID column, not its value.
+    errors.clientSecret = 'This looks like the secret ID. Paste the secret VALUE instead.';
+  } else if (v.clientSecret.trim().length < 8) {
+    errors.clientSecret = 'Enter the client secret value.';
+  }
+  if (v.secretExpiry && v.secretExpiry < todayUtc()) {
+    errors.secretExpiry = 'This date is in the past — the secret would already be expired.';
+  }
+  return errors;
+}
+
+/** Footer Cancel that behaves like Esc (asks before discarding typed values). */
+function ModalCancel({ disabled }: { disabled?: boolean }) {
+  const close = useModalClose();
+  return (
+    <Button variant="ghost" onClick={close} disabled={disabled}>
+      Cancel
+    </Button>
+  );
+}
+
+type ConnectValues = { tenantId: string; clientId: string; clientSecret: string; secretExpiry: string };
+
 function ConnectModal({
   role,
   onClose,
@@ -298,36 +480,55 @@ function ConnectModal({
   onConnected: () => void;
 }) {
   const toast = useToast();
-  const [tenantId, setTenantId] = useState('');
-  const [clientId, setClientId] = useState('');
-  const [clientSecret, setClientSecret] = useState('');
+  const [values, setValues] = useState<ConnectValues>({
+    tenantId: '',
+    clientId: '',
+    clientSecret: '',
+    secretExpiry: '',
+  });
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const fieldsRef = useRef<HTMLDivElement>(null);
+  const focusInvalid = useFocusFirstInvalid();
 
-  const guid = /^[0-9a-fA-F-]{36}$/;
+  const dirty = Object.values(values).some((v) => v.trim() !== '');
+
+  // Typing clears a field's error once the value is fixed; it never adds one.
+  const set = (key: keyof ConnectValues, value: string) => {
+    const next = { ...values, [key]: value };
+    setValues(next);
+    setErrors((prev) => {
+      if (!Object.keys(prev).length) return prev;
+      const now = validateConnectForm(next);
+      return Object.fromEntries(Object.entries(prev).filter(([k]) => now[k]));
+    });
+  };
 
   const submit = async () => {
-    const next: Record<string, string> = {};
-    if (!guid.test(tenantId.trim())) next.tenantId = 'Enter a valid tenant GUID.';
-    if (!guid.test(clientId.trim())) next.clientId = 'Enter a valid client (application) GUID.';
-    if (clientSecret.trim().length < 8) next.clientSecret = 'Enter the client secret value.';
+    const next = validateConnectForm(values);
     setErrors(next);
-    if (Object.keys(next).length) return;
+    setSubmitError(null);
+    if (Object.keys(next).length) {
+      focusInvalid(fieldsRef.current);
+      return;
+    }
 
     setSubmitting(true);
     try {
       await tenantsApi.create({
         role,
-        tenantId: tenantId.trim(),
-        clientId: clientId.trim(),
-        clientSecret,
+        tenantId: values.tenantId.trim(),
+        clientId: values.clientId.trim(),
+        clientSecret: values.clientSecret.trim(),
+        ...(values.secretExpiry ? { secretExpiry: values.secretExpiry } : {}),
       });
       // Clear the plaintext secret from state immediately after send.
-      setClientSecret('');
-      toast.success(`${ROLE_TITLE[role]} connected. Run a test to verify scopes.`);
+      setValues((v) => ({ ...v, clientSecret: '' }));
+      toast.success(`${capitalise(ROLE_LABEL[role])} connected. Run Test to check its permissions.`);
       onConnected();
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Could not save tenant.');
+      setSubmitError(describeError(e, 'The connection could not be saved. Nothing was stored.'));
     } finally {
       setSubmitting(false);
     }
@@ -337,15 +538,17 @@ function ConnectModal({
     <Modal
       open
       onClose={onClose}
-      title={`Connect ${ROLE_TITLE[role]}`}
+      dismissable={!submitting}
+      dirty={dirty}
+      onSubmit={() => void submit()}
+      error={submitError}
+      title={`Connect ${ROLE_LABEL[role]}`}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>
-            Cancel
-          </Button>
+          <ModalCancel disabled={submitting} />
           <Button
+            type="submit"
             variant="primary"
-            onClick={() => void submit()}
             loading={submitting}
             loadingLabel="Encrypting & saving…"
           >
@@ -355,39 +558,51 @@ function ConnectModal({
       }
     >
       <Banner tone="info" title="How the secret is handled">
-        The client secret is sent once over TLS and AES-256-GCM envelope-encrypted
-        in the Worker before storage. Only ciphertext is written to D1. It is never
-        returned to the browser and never logged. To change it later you must
-        re-enter it — there is no reveal.
+        The client secret is sent once over TLS and encrypted (AES-256-GCM) before it is
+        stored. It is never shown again or logged. To change it later, rotate it: there is
+        no reveal.
       </Banner>
-      <div className="stack gap-4" style={{ marginTop: 'var(--space-4)' }}>
+      <div ref={fieldsRef} className="stack gap-4" style={{ marginTop: 'var(--space-4)' }}>
         <Input
           label="Directory (tenant) ID"
           required
-          value={tenantId}
-          onChange={(e) => setTenantId(e.target.value)}
+          value={values.tenantId}
+          onChange={(e) => set('tenantId', e.target.value)}
           placeholder="00000000-0000-0000-0000-000000000000"
           className="input--mono"
+          autoComplete="off"
+          spellCheck={false}
           error={errors.tenantId}
         />
         <Input
           label="Application (client) ID"
           required
-          value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
+          value={values.clientId}
+          onChange={(e) => set('clientId', e.target.value)}
           placeholder="00000000-0000-0000-0000-000000000000"
           className="input--mono"
+          autoComplete="off"
+          spellCheck={false}
           error={errors.clientId}
         />
         <Input
           label="Client secret value"
           required
           secret
-          value={clientSecret}
-          onChange={(e) => setClientSecret(e.target.value)}
+          value={values.clientSecret}
+          onChange={(e) => set('clientSecret', e.target.value)}
           placeholder="Paste the secret value (write-only)"
-          hint="Stored encrypted; masked as metadata after save."
+          hint="Stored encrypted. Only its expiry date is shown after saving."
           error={errors.clientSecret}
+        />
+        <Input
+          label="Secret expiry (optional)"
+          type="date"
+          value={values.secretExpiry}
+          min={todayUtc()}
+          onChange={(e) => set('secretExpiry', e.target.value)}
+          hint="From the App Registration's Certificates & secrets blade. Lets the console warn 30 days before it lapses."
+          error={errors.secretExpiry}
         />
       </div>
     </Modal>
@@ -395,6 +610,14 @@ function ConnectModal({
 }
 
 /* ---- Rotate secret modal ---- */
+export function validateRotateForm(v: { secret: string; expiry: string }): { secret?: string; expiry?: string } {
+  const errors: { secret?: string; expiry?: string } = {};
+  if (isGuid(v.secret)) errors.secret = 'This looks like the secret ID. Paste the secret VALUE instead.';
+  else if (v.secret.trim().length < 8) errors.secret = 'Enter the new client secret value.';
+  if (v.expiry && v.expiry < todayUtc()) errors.expiry = 'This date is in the past.';
+  return errors;
+}
+
 function RotateModal({
   tenant,
   onClose,
@@ -408,24 +631,46 @@ function RotateModal({
   const [clientSecret, setClientSecret] = useState('');
   const [expiry, setExpiry] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [errors, setErrors] = useState<{ secret?: string; expiry?: string }>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const fieldsRef = useRef<HTMLDivElement>(null);
+  const focusInvalid = useFocusFirstInvalid();
+  const name = tenantName(tenant);
+
+  const dirty = clientSecret.trim() !== '' || expiry !== '';
+
+  const update = (next: { secret: string; expiry: string }) => {
+    setClientSecret(next.secret);
+    setExpiry(next.expiry);
+    setErrors((prev) => {
+      const now = validateRotateForm(next);
+      return {
+        ...(prev.secret && now.secret ? { secret: now.secret } : {}),
+        ...(prev.expiry && now.expiry ? { expiry: now.expiry } : {}),
+      };
+    });
+  };
 
   const submit = async () => {
-    if (clientSecret.trim().length < 8) {
-      setErr('Enter the new client secret value.');
+    const next = validateRotateForm({ secret: clientSecret, expiry });
+    setErrors(next);
+    setSubmitError(null);
+    if (next.secret || next.expiry) {
+      focusInvalid(fieldsRef.current);
       return;
     }
+
     setSubmitting(true);
     try {
       await tenantsApi.rotateSecret(tenant.id, {
-        clientSecret,
-        secretExpiry: expiry || undefined,
+        clientSecret: clientSecret.trim(),
+        ...(expiry ? { secretExpiry: expiry } : {}),
       });
       setClientSecret('');
-      toast.success('Client secret rotated. Run a connection test to verify.');
+      toast.success(`Client secret rotated for ${nameOrRole(tenant)}. Run Test to verify it.`);
       onRotated();
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Rotation failed.');
+      setSubmitError(describeError(e, 'The secret could not be rotated. The current secret is still in use.'));
     } finally {
       setSubmitting(false);
     }
@@ -435,42 +680,46 @@ function RotateModal({
     <Modal
       open
       onClose={onClose}
-      title={`Rotate secret — ${ROLE_TITLE[tenant.role]}`}
+      dismissable={!submitting}
+      dirty={dirty}
+      onSubmit={() => void submit()}
+      error={submitError}
+      title={name ? `Rotate secret · ${name}` : `Rotate secret · ${capitalise(ROLE_LABEL[tenant.role])}`}
+      description={
+        <>
+          {capitalise(ROLE_LABEL[tenant.role])} <span className="mono text-xs">{tenant.tenantId}</span>
+        </>
+      }
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => void submit()}
-            loading={submitting}
-            loadingLabel="Encrypting…"
-          >
+          <ModalCancel disabled={submitting} />
+          <Button type="submit" variant="primary" loading={submitting} loadingLabel="Encrypting…">
             Rotate secret
           </Button>
         </>
       }
     >
       <Banner tone="info">
-        Rotation replaces the encrypted secret in D1. Re-entry is required — the
-        current secret cannot be revealed.
+        Rotation replaces the stored encrypted secret. The current secret can&apos;t be
+        revealed, so paste the new value from the App Registration.
       </Banner>
-      <div className="stack gap-4" style={{ marginTop: 'var(--space-4)' }}>
+      <div ref={fieldsRef} className="stack gap-4" style={{ marginTop: 'var(--space-4)' }}>
         <Input
           label="New client secret value"
           required
           secret
           value={clientSecret}
-          onChange={(e) => setClientSecret(e.target.value)}
-          error={err}
+          onChange={(e) => update({ secret: e.target.value, expiry })}
+          error={errors.secret}
         />
         <Input
           label="Secret expiry (optional)"
           type="date"
           value={expiry}
-          onChange={(e) => setExpiry(e.target.value)}
-          hint="Shown as metadata so the console can warn before expiry."
+          min={todayUtc()}
+          onChange={(e) => update({ secret: clientSecret, expiry: e.target.value })}
+          hint="Leave blank to keep the current expiry date."
+          error={errors.expiry}
         />
       </div>
     </Modal>

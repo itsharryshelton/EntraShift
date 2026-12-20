@@ -1,0 +1,13 @@
+# Security headers for responses served directly by Workers Static Assets (the SPA and its assets).
+# The Worker only runs first for /api/* and /auth/*, so these files never pass through its
+# security-headers middleware. Values MUST match shared/securityHeaders.ts:
+# src/securityHeaders.test.ts fails if they drift. Change both together.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://login.microsoftonline.com
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Cross-Origin-Opener-Policy: same-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Content-Security-Policy-Report-Only: require-trusted-types-for 'script'; trusted-types 'none'

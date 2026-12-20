@@ -13,6 +13,10 @@ Two mechanisms:
    restores permits. This is the "self-reduce concurrency before sustained
    throttling" requirement.
 
+3. **Pacing** — every permit taken away also adds a short delay before each
+   Graph call to that tenant (``pacing_delay``). A single job issues calls
+   sequentially, so pacing is what actually lowers the request rate.
+
 The semaphores are acquired via async context managers so callers cannot leak
 permits on error paths.
 """
@@ -22,8 +26,8 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import deque
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
 
 from ..logging_setup import get_logger
 
@@ -33,9 +37,12 @@ log = get_logger("throttle")
 class _AdaptiveSemaphore:
     """A semaphore whose *effective* capacity can be lowered/raised at runtime.
 
-    We never destroy the underlying permits; instead we "park" permits by
-    acquiring them internally so live callers are unaffected and in-flight work
-    is never cancelled. Capacity changes take effect for subsequent acquires.
+    Shrinking never blocks and never touches in-flight work: a free permit is
+    "parked" straight away, and when no permit is free the shrink is recorded
+    as a *debt* that the next release pays off (the permit is parked instead of
+    returned). An earlier version awaited ``acquire()`` to park permits, which
+    deadlocked when the caller recording the throttle event itself held the
+    last free permit.
     """
 
     def __init__(self, capacity: int) -> None:
@@ -43,30 +50,40 @@ class _AdaptiveSemaphore:
         self._sem = asyncio.Semaphore(self._max)
         self._effective = self._max
         self._parked = 0
-        self._lock = asyncio.Lock()
+        self._debt = 0
 
     @property
     def effective(self) -> int:
         return self._effective
 
     async def set_effective(self, target: int) -> None:
-        """Adjust effective capacity toward ``target`` within [1, max]."""
+        """Adjust effective capacity to ``target`` within [1, max]."""
         target = max(1, min(self._max, target))
-        async with self._lock:
-            if target < self._effective:
-                # Park (acquire) permits to shrink capacity.
-                to_park = self._effective - target
-                for _ in range(to_park):
+        if target < self._effective:
+            for _ in range(self._effective - target):
+                if self._sem.locked():
+                    self._debt += 1
+                else:
+                    # A permit is free, so this acquire completes without
+                    # suspending.
                     await self._sem.acquire()
                     self._parked += 1
-                self._effective = target
-            elif target > self._effective:
-                # Release parked permits to grow capacity.
-                to_release = min(self._parked, target - self._effective)
-                for _ in range(to_release):
-                    self._sem.release()
-                    self._parked -= 1
-                self._effective += to_release
+        elif target > self._effective:
+            grow = target - self._effective
+            forgiven = min(self._debt, grow)
+            self._debt -= forgiven
+            grow -= forgiven
+            for _ in range(min(self._parked, grow)):
+                self._sem.release()
+                self._parked -= 1
+        self._effective = target
+
+    def _release(self) -> None:
+        if self._debt > 0:
+            self._debt -= 1
+            self._parked += 1
+        else:
+            self._sem.release()
 
     @asynccontextmanager
     async def acquire(self) -> AsyncIterator[None]:
@@ -74,7 +91,7 @@ class _AdaptiveSemaphore:
         try:
             yield
         finally:
-            self._sem.release()
+            self._release()
 
 
 class ThrottleGovernor:
@@ -182,6 +199,17 @@ class ThrottleGovernor:
                     "new_concurrency": sem.effective,
                 },
             )
+
+    # Extra spacing inserted before each Graph call per permit the governor has
+    # taken away from a tenant. The engine runs one job at a time, so most calls
+    # are sequential and a concurrency cap alone would not slow them down;
+    # pacing is what actually lowers the request rate while throttled.
+    PACE_STEP_SEC = 0.5
+
+    def pacing_delay(self, tenant: str) -> float:
+        """Seconds to wait before the next call to ``tenant`` (0 when healthy)."""
+        reduced = self._per_tenant_cap - self.effective_concurrency(tenant)
+        return max(0, reduced) * self.PACE_STEP_SEC
 
     def effective_concurrency(self, tenant: str) -> int:
         """Current effective per-tenant concurrency (for progress/telemetry)."""

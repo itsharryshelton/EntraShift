@@ -6,16 +6,15 @@
  */
 import { useEffect, useState } from 'react';
 import { getAppInfo, type AppInfo } from './api';
+import { setProjectTitle } from './documentTitle';
 
 const DEFAULT: AppInfo = { projectName: 'EntraShift', product: 'EntraShift' };
 
 let cached: AppInfo | null = null;
 
 function applyTitle(info: AppInfo): void {
-  document.title =
-    info.projectName && info.projectName !== info.product
-      ? `${info.projectName} · ${info.product}`
-      : info.product;
+  // Composed with the current page label (see documentTitle.ts).
+  setProjectTitle(info);
 }
 
 export function useAppInfo(): AppInfo {

@@ -52,6 +52,16 @@ export const TERMINAL_STATUSES: JobStatus[] = [
   'failed',
 ];
 
+/** Distinct failure states (subset of TERMINAL_STATUSES). */
+export const FAILURE_STATUSES: JobStatus[] = ['auth_expired', 'permission_revoked', 'quota_exceeded', 'failed'];
+
+/**
+ * States `POST /api/jobs/:id/retry` accepts: every failure state plus `cancelled`. A retry keeps
+ * the checkpoint, so the engine resumes where the job stopped (a job whose last pass was a delta
+ * pass is retried as a delta pass).
+ */
+export const RETRYABLE_STATUSES: JobStatus[] = [...FAILURE_STATUSES, 'cancelled'];
+
 /** Per-item outcome for the skip-and-log record (item-level failures never fail the job). */
 export type ItemStatus = 'skipped' | 'failed';
 

@@ -197,7 +197,11 @@ async function redispatch(c: Context<AppEnv>, job: Job, dispatchSeq: number, pas
   ]);
 }
 
-/** POST /api/jobs/:id/retry — re-dispatch a job in a failure state. */
+/**
+ * POST /api/jobs/:id/retry — re-dispatch a failed or cancelled job. The checkpoint is kept, so the
+ * engine resumes where the job stopped; a job whose last pass was a delta pass is retried as a delta
+ * pass (a full-pass message would skip every folder the full pass already finished).
+ */
 jobsRouter.post('/:id/retry', async (c) => {
   const id = c.req.param('id');
   const job = await jobsDb.getById(c.env.DB, id);
@@ -207,9 +211,15 @@ jobsRouter.post('/:id/retry', async (c) => {
   if (!r.ok) transitionError(r, 'retry');
   billUsage(c.executionCtx, c.env, { d1Writes: 1 });
 
-  await redispatch(c, job, r.dispatchSeq!, 'full');
+  await redispatch(c, job, r.dispatchSeq!, r.pass ?? 'full');
 
-  await audit(c.env.DB, c.get('session').actorUpn, 'job_retry', job.sourceEmail, `${job.workload} (was ${job.status})`);
+  await audit(
+    c.env.DB,
+    c.get('session').actorUpn,
+    'job_retry',
+    job.sourceEmail,
+    `${job.workload} ${r.pass ?? 'full'} pass (was ${job.status})`,
+  );
   billUsage(c.executionCtx, c.env, { d1Writes: 1 });
   return c.json({ ok: true });
 });

@@ -85,6 +85,21 @@ TERMINAL_STATUSES: frozenset[JobStatus] = frozenset(
 )
 
 
+# Distinct failure states (subset of TERMINAL_STATUSES).
+FAILURE_STATUSES: frozenset[JobStatus] = frozenset(
+    {
+        JobStatus.AUTH_EXPIRED,
+        JobStatus.PERMISSION_REVOKED,
+        JobStatus.QUOTA_EXCEEDED,
+        JobStatus.FAILED,
+    }
+)
+
+# States the control plane's retry endpoint accepts (failures + cancelled). A
+# retried job keeps its checkpoint, so the engine resumes where it stopped.
+RETRYABLE_STATUSES: frozenset[JobStatus] = FAILURE_STATUSES | {JobStatus.CANCELLED}
+
+
 class ItemStatus(StrEnum):
     """Per-item outcome for the skip-and-log record.
 

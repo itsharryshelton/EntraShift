@@ -60,7 +60,7 @@ No unauthenticated route exists except the sign-in redirect and OIDC callback.
 | GET | `/api/jobs` | List jobs (Migration Monitor). |
 | GET | `/api/jobs/:id` | Job detail. |
 | POST | `/api/jobs/:id/cancel` | Cancel (modal-confirmed). |
-| POST | `/api/jobs/:id/retry` | Re-dispatch a failed job. |
+| POST | `/api/jobs/:id/retry` | Re-dispatch a job in a failure state (`auth_expired`, `permission_revoked`, `quota_exceeded`, `failed`) **or `cancelled`** (`RETRYABLE_STATUSES`). Keeps the checkpoint and delta token, so the engine resumes; bumps `attempts` and `dispatchSeq`. A job whose last pass was a delta pass goes back to `delta_pending` and is dispatched with `pass: 'delta'`; otherwise `queued` + `pass: 'full'`. → `{ ok }`; 409 `conflict` from any other status. |
 | POST | `/api/jobs/:id/delta` | Queue a delta pass (`pass: 'delta'`). |
 
 ### Reports / audit / budget / settings (Phase 4/5)

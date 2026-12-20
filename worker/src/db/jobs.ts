@@ -13,7 +13,7 @@
 import type { Job, JobStatus, Workload } from '@shared/contracts';
 import { nowIso } from '../lib/time';
 import { chunk } from '../lib/validate';
-import { FAILURE_SQL, STARTED_SQL, TERMINAL_SQL, isTerminal } from '../lib/jobState';
+import { RETRYABLE_SQL, STARTED_SQL, TERMINAL_SQL, isTerminal } from '../lib/jobState';
 
 interface JobRowRaw {
   id: string;
@@ -394,20 +394,28 @@ export async function cancel(db: D1Database, id: string): Promise<TransitionResu
 }
 
 /**
- * Re-dispatch a failed job: failure state → queued; bump dispatch_seq + attempts; clear the error,
- * completion stamp and progress-floor stamp. The checkpoint is KEPT so the engine resumes.
+ * Re-dispatch a failed or cancelled job: → queued (or delta_pending when the job's last pass was a
+ * delta pass, i.e. delta_passes > 0 — re-issuing a job resets that counter); bump dispatch_seq +
+ * attempts; clear the error, completion stamp and progress-floor stamp. The checkpoint and delta
+ * token are KEPT so the engine resumes where it stopped. `pass` tells the caller which pass to
+ * dispatch.
  */
-export async function prepareRetry(db: D1Database, id: string): Promise<TransitionResult> {
+export async function prepareRetry(
+  db: D1Database,
+  id: string,
+): Promise<TransitionResult & { pass?: 'full' | 'delta' }> {
   const now = nowIso();
   const row = await db
     .prepare(
-      `UPDATE jobs SET status = 'queued', attempts = attempts + 1, dispatch_seq = dispatch_seq + 1,
+      `UPDATE jobs SET status = CASE WHEN delta_passes > 0 THEN 'delta_pending' ELSE 'queued' END,
+         attempts = attempts + 1, dispatch_seq = dispatch_seq + 1,
          error_class = NULL, error_detail = NULL, completed_at = NULL, last_progress_at = NULL, updated_at = ?
-       WHERE id = ? AND status IN (${FAILURE_SQL}) RETURNING dispatch_seq`,
+       WHERE id = ? AND status IN (${RETRYABLE_SQL}) RETURNING dispatch_seq, delta_passes`,
     )
     .bind(now, id)
-    .first<{ dispatch_seq: number }>();
-  return row ? { ok: true, dispatchSeq: row.dispatch_seq } : explainMiss(db, id);
+    .first<{ dispatch_seq: number; delta_passes: number }>();
+  if (!row) return explainMiss(db, id);
+  return { ok: true, dispatchSeq: row.dispatch_seq, pass: row.delta_passes > 0 ? 'delta' : 'full' };
 }
 
 /** Queue a delta pass: completed → delta_pending; bump dispatch_seq + delta_passes. */

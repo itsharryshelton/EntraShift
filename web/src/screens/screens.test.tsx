@@ -166,9 +166,11 @@ function job(p: Partial<Job> & { id: string; status: Job['status'] }): Job {
 }
 
 describe('Migration Monitor', () => {
-  it('only offers Retry where the Worker allows it (not for cancelled jobs)', () => {
-    expect(RETRYABLE.has('cancelled')).toBe(false);
+  it('offers Retry wherever the Worker allows it (failures and cancelled)', () => {
+    expect(RETRYABLE.has('cancelled')).toBe(true);
     expect(RETRYABLE.has('failed')).toBe(true);
+    expect(RETRYABLE.has('completed')).toBe(false);
+    expect(RETRYABLE.has('running')).toBe(false);
   });
 
   it('groups jobs into views', () => {
@@ -179,7 +181,7 @@ describe('Migration Monitor', () => {
     expect(jobInView(job({ id: 'd', status: 'completed' }), 'completed')).toBe(true);
   });
 
-  it('refreshes right after an action and hides Retry for cancelled jobs', async () => {
+  it('refreshes right after an action and offers Retry for cancelled jobs', async () => {
     const user = userEvent.setup();
     vi.mocked(config.get).mockResolvedValue({ minPollIntervalSec: 30 } as AppConfig);
     vi.mocked(jobs.list).mockResolvedValue([
@@ -190,11 +192,16 @@ describe('Migration Monitor', () => {
     renderScreen(<MigrationMonitor />, { route: '/monitor?view=all' });
 
     const retry = await screen.findByRole('button', { name: 'Retry exchange job for failed1@src.test' });
-    expect(screen.queryByRole('button', { name: 'Retry exchange job for cancelled1@src.test' })).not.toBeInTheDocument();
+    const retryCancelled = screen.getByRole('button', { name: 'Retry exchange job for cancelled1@src.test' });
+    // Bulk retry counts failures only, never the deliberately cancelled job.
+    expect(screen.getByRole('button', { name: /Retry all failed \(1\)/ })).toBeInTheDocument();
     expect(jobs.list).toHaveBeenCalledTimes(1);
     await user.click(retry);
     await waitFor(() => expect(jobs.retry).toHaveBeenCalledWith('failed1'));
     await waitFor(() => expect(jobs.list).toHaveBeenCalledTimes(2));
+    await user.click(retryCancelled);
+    await waitFor(() => expect(jobs.retry).toHaveBeenCalledWith('cancelled1'));
+    expect(await screen.findByText(/resumes from its checkpoint/)).toBeInTheDocument();
   });
 
   it('reads the view from the URL (shareable filters)', async () => {

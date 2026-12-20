@@ -336,6 +336,48 @@ async def test_cancellation_mid_job_is_respected(tmp_path: Any) -> None:
     assert w.queue.acks == ["lease-1"]
 
 
+async def test_retried_cancelled_job_resumes_from_checkpoint(tmp_path: Any) -> None:
+    # Cancel mid-job, then the engineer retries it: the control plane keeps the
+    # checkpoint and re-dispatches under dispatchSeq 2. The new run must resume
+    # (same run id / ledger scope) and not upload any file a second time.
+    w = World(tmp_path)
+    for i in range(10):
+        w.drive.add_file(f"x{i}", f"x{i}.txt", b"x")
+    total_files = 12
+
+    def cancel_after_some_uploads(method: str, path: str) -> None:
+        job = w.api.jobs["job-1"]
+        if (
+            method == "GET"
+            and path == "/api/vm/jobs/job-1"
+            and w.router.count("PUT", ":/content") >= 3
+            and job["status"] not in ("cancelled", "queued", "completed")
+        ):
+            job["status"] = "cancelled"
+
+    w.api.on_request = cancel_after_some_uploads
+    # Read the job back on every heartbeat (not only every 30 s) so the
+    # cancellation is seen mid-pass.
+    w.worker._control.progress_due = lambda _job_id: True  # type: ignore[method-assign]
+    try:
+        await w.tick(seq=1)
+        uploaded_first = w.router.count("PUT", ":/content")
+        assert w.api.jobs["job-1"]["status"] == "cancelled"
+        assert 0 < uploaded_first < total_files
+        run_id = w.api.jobs["job-1"]["checkpoint"]["cursor"]["run_id"]
+
+        # POST /api/jobs/:id/retry: queued again, seq bumped, checkpoint kept.
+        w.api.on_request = None
+        w.api.jobs["job-1"].update(status="queued", dispatchSeq=2)
+        await w.tick(seq=2)
+    finally:
+        await w.close()
+    assert w.api.statuses()[-1] == "completed"
+    assert w.api.jobs["job-1"]["checkpoint"]["cursor"]["run_id"] == run_id
+    assert w.router.count("PUT", ":/content") == total_files  # nothing uploaded twice
+    assert w.queue.acks == ["lease-1", "lease-2"]
+
+
 async def test_paused_engine_does_not_pull(tmp_path: Any) -> None:
     w = World(tmp_path)
     w.api.config["paused"] = True

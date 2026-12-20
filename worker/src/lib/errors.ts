@@ -41,13 +41,16 @@ export class ApiError extends Error {
   readonly code: ErrorCode;
   readonly status: number;
   readonly detail?: string;
+  /** Seconds for a `Retry-After` header (429s). */
+  readonly retryAfterSec?: number;
 
-  constructor(code: ErrorCode, message: string, detail?: string) {
+  constructor(code: ErrorCode, message: string, detail?: string, retryAfterSec?: number) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = STATUS_BY_CODE[code];
     this.detail = detail;
+    this.retryAfterSec = retryAfterSec;
   }
 
   toEnvelope(): ErrorEnvelope {
@@ -60,7 +63,8 @@ export const err = {
   unauthorized: (m = 'Authentication required', d?: string) => new ApiError('unauthorized', m, d),
   forbidden: (m = 'Forbidden', d?: string) => new ApiError('forbidden', m, d),
   csrf: (m = 'Invalid or missing CSRF token', d?: string) => new ApiError('csrf', m, d),
-  rateLimited: (m = 'Too many requests', d?: string) => new ApiError('rate_limited', m, d),
+  rateLimited: (m = 'Too many requests', d?: string, retryAfterSec?: number) =>
+    new ApiError('rate_limited', m, d, retryAfterSec),
   budgetExhausted: (m = 'Daily free-tier budget exhausted', d?: string) => new ApiError('budget_exhausted', m, d),
   notFound: (m = 'Not found', d?: string) => new ApiError('not_found', m, d),
   validation: (m = 'Validation failed', d?: string) => new ApiError('validation', m, d),

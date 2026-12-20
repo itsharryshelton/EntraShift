@@ -6,9 +6,19 @@
  *
  * Light is the default on :root; [data-theme="dark"] overrides the semantic
  * layer only (raw brand hexes stay constant). The dark table is branding §6.4.
+ *
+ * <html data-theme> always holds the RESOLVED theme (public/theme-init.js sets
+ * it before paint; src/lib/theme.ts keeps it in sync with the OS preference and
+ * the user's override). `color-scheme` follows it so native UI (scrollbars,
+ * form controls, the canvas) matches.
+ *
+ * Every colour pair below was checked with a WCAG 2.x contrast script
+ * (text >= 4.5:1, UI/graphics >= 3:1). Ratios are noted next to the values.
  */
 
 :root {
+  color-scheme: light dark;
+
   /* -------------------------------------------------------------------- *
    * Raw brand palette (§3) — constant across themes.
    * -------------------------------------------------------------------- */
@@ -21,7 +31,10 @@
   /* Indigo ramp (hover/active steps, §7.1) */
   --indigo-600: #5046e5;
   --indigo-700: #4338ca; /* hover darken */
-  --indigo-400: #6366f1; /* dark-mode primary (lightened for contrast) */
+  --indigo-400: #6366f1; /* logo destination node on dark (brand mark only) */
+  --indigo-300: #818cf8; /* focus/active marks on Console Slate: 5.98:1 on #0f172a */
+  --indigo-200: #a5b4fc; /* dark-theme primary TEXT */
+  --indigo-800: #3730a3; /* pressed */
 
   /* Cyan ramp — Cyan 700 is the ONLY cyan permitted behind white text (§5.2) */
   --cyan-500: #0ea5e9;
@@ -55,15 +68,42 @@
   --color-border-strong: #cbd5e1;
   --color-text-primary: #0f172a; /* Text primary */
   --color-text-secondary: #475569; /* Text secondary */
-  /* Muted: slate-500, 4.8:1 on white (slate-400 failed AA at 2.6:1). */
-  --color-text-muted: #64748b;
+  /*
+   * Muted: 5.1:1 or better on every light surface and tint (white, canvas,
+   * zebra, row hover, selected row, info tint). slate-500 (#64748b) was only
+   * 4.3:1 on the zebra and selected-row tints.
+   */
+  --color-text-muted: #5b6779;
   --color-text-on-accent: #ffffff;
 
-  --color-primary: #5046e5; /* Primary action */
-  --color-primary-hover: #4338ca;
+  /*
+   * Indigo is for primary actions and "you are here" only. FILLS use
+   * --color-primary (white label on top); TEXT, links, selected-row bars and
+   * active sort headers use --color-primary-text. Never use a fill token as text.
+   */
+  --color-primary: #5046e5; /* fill — white text 6.27:1 */
+  --color-primary-hover: #4338ca; /* hover darkens — white 7.90:1 */
+  --color-primary-active: #3730a3; /* pressed — white 9.93:1 */
+  --color-primary-text: #4f46e5; /* 6.29 white, 5.74 zebra, 5.62 selected row, 5.78 info tint */
   --color-primary-subtle: #eef2ff; /* indigo tint fill */
   --color-accent: #0ea5e9; /* Accent (NON-TEXT) */
   --color-accent-strong: #0369a1;
+  /* Data-in-motion line (sparkline stroke + gradient): 5.93:1 on white. */
+  --color-accent-line: #0369a1;
+
+  /*
+   * Boundary of anything the user operates: inputs, selects, segmented
+   * controls, secondary buttons, disconnected-card dashes. >= 3:1 on every
+   * light surface (3.63 white, 3.31 zebra, 3.25 selected row).
+   */
+  --color-border-input: #7c8799;
+
+  /* Table row states (DataGrid). */
+  --row-alt: #f1f5f9; /* zebra */
+  --row-hover: color-mix(in srgb, var(--color-text-primary) 4%, var(--color-surface));
+  --row-selected: var(--color-primary-subtle);
+  /* Pair with --row-selected on the first cell: inset bar in primary text colour. */
+  --row-selected-bar: inset 3px 0 0 var(--color-primary-text);
 
   --color-success: #10b981;
   --color-warning: #f59e0b;
@@ -75,13 +115,14 @@
 
   /*
    * Text-safe functional colours (§9: text ≥ 4.5:1). The §3.3 state hues are
-   * fills/borders/icons; as 12–14px TEXT they fail AA on white and on their
-   * subtle tints (amber 2.1:1, emerald 2.5:1, crimson 3.8:1). These are the
-   * same hues one step darker — the Cyan 700 precedent from §5.2.
+   * fills/borders only; as 12–14px TEXT or as icons on tints they fail AA on
+   * white and on their subtle tints (amber 2.1:1, emerald 2.5:1, crimson
+   * 3.8:1). These are the same hues at the 700 step — the Cyan 700 precedent
+   * from §5.2. Use them for state text AND state icons in light mode.
    */
-  --color-success-text: #047857; /* emerald 700 */
-  --color-warning-text: #b45309; /* amber 700 */
-  --color-error-text: #b91c1c; /* red 700 */
+  --color-success-text: #047857; /* emerald 700: 5.48 white, 5.21 on tint */
+  --color-warning-text: #b45309; /* amber 700: 5.02 white, 4.84 on tint */
+  --color-error-text: #b91c1c; /* red 700: 6.47 white, 5.91 on tint */
   /* Destructive button fill: crimson darkened so white label text is ≥ 4.5:1. */
   --color-danger-fill: #dc2626;
   --color-danger-fill-hover: #b91c1c;
@@ -89,18 +130,29 @@
   /* Sidebar is always Console Slate, both themes (§3.2, §6.2). */
   --color-sidebar-bg: #0f172a;
   --color-sidebar-fg: #cbd5e1;
-  --color-sidebar-fg-muted: #64748b;
+  --color-sidebar-fg-muted: #94a3b8; /* 6.96:1 on Console Slate (#64748b was 3.75) */
+  --color-sidebar-hover-bg: rgb(255 255 255 / 0.05); /* distinct from current page */
   --color-sidebar-active-bg: #1e293b;
   --color-sidebar-active-fg: #f1f5f9;
   --color-sidebar-border: #1e293b;
+  --color-sidebar-accent: var(--indigo-300); /* current-page bar + focus ring */
+  --color-sidebar-scrollbar: #64748b; /* 3.75:1 on Console Slate */
 
-  /* Focus ring (§7.1): 2px indigo, 2px offset. */
+  /* Focus ring (§7.1): 2px indigo, 2px offset. 6.27:1 on white. */
   --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--brand-entra-indigo);
   --focus-ring-color: var(--brand-entra-indigo);
 
-  /* Progress gradient (§5.3): Indigo → Cyan. */
+  /*
+   * Progress gradient (§5.3): Indigo → Cyan, for RUNNING work only. The cyan
+   * end is the darker #0284c7 so both ends keep 3:1 against the track
+   * (5.09 / 3.32); #0ea5e9 was 2.4:1.
+   */
   --progress-track: #e2e8f0;
-  --progress-fill: linear-gradient(90deg, #5046e5 0%, #0ea5e9 100%);
+  --progress-fill: linear-gradient(90deg, #5046e5 0%, #0284c7 100%);
+
+  /* Scrollbars: thumb >= 3:1 against the page (3.47 canvas, 3.63 white). */
+  --scrollbar-thumb: var(--color-border-input);
+  --scrollbar-track: transparent;
 
   /* -------------------------------------------------------------------- *
    * Spacing scale (§6.1) — 4px base. No arbitrary values.
@@ -151,27 +203,49 @@
   --fw-medium: 500; /* labels, table headings, menu */
   --fw-bold: 700; /* titles, primary numbers */
 
-  --fs-xs: 12px; /* helper text, badges */
-  --fs-sm: 13px; /* table cells, secondary */
-  --fs-base: 14px; /* body default (dense admin UI) */
-  --fs-md: 16px;
-  --fs-lg: 20px; /* section titles */
-  --fs-xl: 24px; /* page titles */
-  --fs-2xl: 32px; /* big dashboard numbers */
+  /*
+   * rem so the console follows the browser's text-size setting. Values assume
+   * the 16px default. 12px (--fs-xs) is the FLOOR: nothing smaller, no 10px
+   * kickers. Mono data cells use --fs-sm (13px).
+   */
+  --fs-xs: 0.75rem; /* 12px — helper text, badges, kickers */
+  --fs-sm: 0.8125rem; /* 13px — table cells, secondary, mono data */
+  --fs-base: 0.875rem; /* 14px — body default (dense admin UI) */
+  --fs-md: 1rem; /* 16px */
+  --fs-lg: 1.25rem; /* 20px — section titles */
+  --fs-xl: 1.5rem; /* 24px — page titles */
+  --fs-2xl: 2rem; /* 32px — big dashboard numbers */
 
   --lh-tight: 1.25;
   --lh-normal: 1.5;
 
   /* Layout metrics (§6.2) */
   --sidebar-width: 240px;
-  --sidebar-rail: 64px;
+  --sidebar-width-compact: 200px; /* 1024–1279px: labels stay visible */
+  --sidebar-rail: 64px; /* only when the user collapses the sidebar */
   --content-max: 1440px;
   --header-height: 56px;
 
-  /* Motion — disabled under prefers-reduced-motion (§9). */
-  --motion-fast: 120ms;
+  /*
+   * Motion. Movement is opted into with @media (prefers-reduced-motion:
+   * no-preference) per rule; colour/opacity transitions stay on (§9).
+   */
+  --motion-fast: 150ms;
   --motion-base: 200ms;
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* Stacking order. Never use a raw z-index. */
+  --z-sticky: 10; /* sticky table headers, sticky bars inside content */
+  --z-topbar: 30;
+  --z-backdrop: 40; /* drawer scrim */
+  --z-drawer: 50; /* sidebar (sticky on desktop, overlay drawer below 1024px) */
+  --z-modal: 300;
+  --z-toast: 400;
+  --z-skip: 1000; /* skip link sits above everything when focused */
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
 }
 
 /* ---------------------------------------------------------------------- *
@@ -180,6 +254,8 @@
  * replaces card shadows with 1px borders + slight surface lightening (§6.3).
  * ---------------------------------------------------------------------- */
 [data-theme='dark'] {
+  color-scheme: dark;
+
   --color-bg: #0f172a; /* Background */
   --color-surface: #1e293b; /* Surface / card */
   --color-surface-2: #172033; /* zebra alt row on dark */
@@ -187,14 +263,27 @@
   --color-border-strong: #475569;
   --color-text-primary: #f1f5f9; /* Text primary */
   --color-text-secondary: #94a3b8; /* Text secondary */
-  --color-text-muted: #94a3b8; /* slate-400: slate-500 is only 3:1 on dark surfaces */
+  --color-text-muted: #94a3b8; /* slate-400: 5.71 surface, 5.11 row hover */
   --color-text-on-accent: #ffffff;
 
-  --color-primary: #6366f1; /* lightened for dark surfaces */
-  --color-primary-hover: #818cf8;
+  /*
+   * Fill/text split. A light indigo fill (#6366f1) only gave white labels
+   * 4.47:1, so dark FILLS stay deep (white 6.29:1) and hover darkens, never
+   * lightens. Indigo TEXT on dark surfaces uses the light #a5b4fc.
+   */
+  --color-primary: #4f46e5; /* fill — white 6.29:1 */
+  --color-primary-hover: #4338ca; /* white 7.90:1 */
+  --color-primary-active: #3730a3; /* white 9.93:1 */
+  --color-primary-text: #a5b4fc; /* 7.34 surface, 8.16 zebra, 7.71 selected row */
   --color-primary-subtle: #1e2148;
   --color-accent: #38bdf8; /* Accent (non-text) */
   --color-accent-strong: #0ea5e9;
+  --color-accent-line: #38bdf8; /* 6.83:1 on surface */
+
+  /* Input boundaries: 3.50 surface, 3.89 zebra, 3.13 row hover. */
+  --color-border-input: #6e7d93;
+
+  --row-alt: #172033;
 
   --color-success: #34d399;
   --color-warning: #fbbf24;
@@ -213,13 +302,14 @@
 
   /*
    * Focus ring: #5046E5 is only ~2.5:1 against #0F172A, below the 3:1 a focus
-   * indicator needs, so dark mode uses the lightened primary (§6.4).
+   * indicator needs, so dark mode uses Indigo 300 (5.98 bg, 4.90 surface).
    */
-  --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--indigo-400);
-  --focus-ring-color: var(--indigo-400);
+  --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--indigo-300);
+  --focus-ring-color: var(--indigo-300);
 
+  /* Both ends >= 3:1 on the track (3.47 / 4.83). */
   --progress-track: #334155;
-  --progress-fill: linear-gradient(90deg, #6366f1 0%, #38bdf8 100%);
+  --progress-fill: linear-gradient(90deg, #818cf8 0%, #38bdf8 100%);
 
   /* Elevation → subtle borders + darker shadows (§6.3). */
   --elevation-1: 0 0 0 1px #334155;

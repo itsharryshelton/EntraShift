@@ -294,7 +294,7 @@ describe('Dashboard', () => {
     expect(await screen.findByText('2.0 GB')).toBeInTheDocument();
     expect(await screen.findByText('No data moved in the last 24 hours.')).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: /Bytes migrated/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('meter', { name: 'D1 writes used today' })).toHaveAttribute('aria-valuenow', '90000');
+    expect(screen.getByRole('meter', { name: 'Database writes used today' })).toHaveAttribute('aria-valuenow', '90000');
     expect(screen.getByText('b@src.test')).toBeInTheDocument();
   });
 

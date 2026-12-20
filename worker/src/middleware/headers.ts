@@ -3,26 +3,16 @@
  * SPA fallthrough when it runs through the Worker).
  *
  * NOTE: with `run_worker_first` scoped to /api/* and /auth/* (wrangler.jsonc), static SPA assets are
- * served directly by Workers Static Assets and never pass through this middleware. Their headers
- * (incl. the CSP) belong in the web build's `_headers` file — see worker/README.md.
+ * served directly by Workers Static Assets and never pass through this middleware. They get the
+ * same headers from `web/public/_headers`. Both use the constants in `shared/securityHeaders.ts`
+ * (a web test fails if `_headers` drifts from them).
  */
 
 import { createMiddleware } from 'hono/factory';
+import { BASE_SECURITY_HEADERS, SPA_CSP } from '@shared/securityHeaders';
 import type { AppEnv } from '../env';
 
-/** CSP for the SPA when it is served through the Worker (mirrors the recommended `_headers`). */
-export const SPA_CSP = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
-  "font-src 'self' data:",
-  "connect-src 'self'",
-  "object-src 'none'",
-  "base-uri 'none'",
-  "frame-ancestors 'none'",
-  "form-action 'self' https://login.microsoftonline.com",
-].join('; ');
+export { SPA_CSP };
 
 /** API responses are data, never documents: lock them down completely. */
 const API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
@@ -38,12 +28,7 @@ export const securityHeaders = createMiddleware<AppEnv>(async (c, next) => {
     c.res = new Response(c.res.body, c.res);
   }
   const hh = c.res.headers;
-  hh.set('X-Content-Type-Options', 'nosniff');
-  hh.set('X-Frame-Options', 'DENY');
-  hh.set('Referrer-Policy', 'no-referrer');
-  hh.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  hh.set('Cross-Origin-Opener-Policy', 'same-origin');
-  hh.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  for (const [name, value] of Object.entries(BASE_SECURITY_HEADERS)) hh.set(name, value);
   if (isApi) {
     hh.set('Content-Security-Policy', API_CSP);
     hh.set('Cross-Origin-Resource-Policy', 'same-origin');

@@ -12,23 +12,10 @@
       Fonts: Inter (UI/display) + JetBrains Mono (data/logs) per branding §4.
       Loaded via @fontsource in src/main.tsx so the build is self-hosted (no CDN
       dependency at runtime, better for an admin tool behind SSO). The theme is set
-      before paint below to avoid a flash of the wrong color scheme.
+      before paint by public/theme-init.js to avoid a flash of the wrong color scheme.
     -->
-    <script>
-      // Set the persisted / preferred theme before first paint (no FOUC).
-      (function () {
-        try {
-          var stored = localStorage.getItem('entrashift.theme');
-          var prefersDark =
-            window.matchMedia &&
-            window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var theme = stored || (prefersDark ? 'dark' : 'light');
-          document.documentElement.setAttribute('data-theme', theme);
-        } catch (e) {
-          /* localStorage may be unavailable; default light stays. */
-        }
-      })();
-    </script>
+    <!-- Not inline: the CSP is script-src 'self'. Classic (blocking) script, so it runs before paint. -->
+    <script src="/theme-init.js"></script>
     <title>EntraShift Console</title>
   </head>
   <body>

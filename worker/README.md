@@ -89,9 +89,10 @@ Worker matches them exactly so the VM engine and Web UI interoperate.
    `email` claim (interactive users) are refused on the VM API.
 8. **Cron** — `wrangler.jsonc` declares one trigger (`17 3 * * *`, daily 03:17 UTC) that runs
    `scheduled.ts`. It uses 1 of the 5 free-tier cron triggers.
-9. **Static asset headers** — static files are served by the ASSETS binding *before* the Worker
-   runs, so the Worker's security headers only reach the SPA fallback (`index.html` on client
-   routes). Ship the same headers for assets with `web/public/_headers` (see "Security headers").
+9. **Static asset headers** — static files (and `index.html` for client-side routes) are served by
+   Workers Static Assets *without* running the Worker, so they take their headers from
+   `web/public/_headers`, which Vite copies into `web/dist` (wrangler reads it as header rules; it
+   is not served as a file). See "Security headers".
 
 ## Develop / test / deploy
 
@@ -158,10 +159,13 @@ assertions, create sessions, and drive the UI API with the cookie + CSRF + same-
 All Worker responses get `X-Content-Type-Options`, `X-Frame-Options: DENY`,
 `Referrer-Policy: no-referrer`, HSTS, `Cross-Origin-Opener-Policy` and a restrictive
 `Permissions-Policy`. API/auth responses also get `Content-Security-Policy: default-src 'none'`,
-`Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: no-store`. The SPA fallback gets
-`SPA_CSP` from `src/middleware/headers.ts` (`script-src 'self'`, so the UI must not rely on inline
-scripts; `form-action` allows `login.microsoftonline.com`). Mirror that policy in
-`web/public/_headers` so directly served assets carry it too.
+`Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: no-store`. The SPA gets `SPA_CSP`
+(`script-src 'self'`, so the UI has no inline scripts — the pre-paint theme script is
+`web/public/theme-init.js`; `form-action` allows `login.microsoftonline.com`).
+
+The values live once, in `shared/securityHeaders.ts`. The middleware imports them; directly served
+assets get them from `web/public/_headers`, and `web/src/securityHeaders.test.ts` fails if that file
+drifts from the shared constants or if `index.html` gains an inline script.
 
 ## Free-tier budget governor
 

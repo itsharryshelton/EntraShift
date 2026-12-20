@@ -7,6 +7,7 @@
  * ID (OIDC Auth-Code + PKCE, handled by the Worker). This is a hard rule from
  * the org security policy and the SoW.
  */
+import { useLocation } from 'react-router-dom';
 import { LogIn, ShieldCheck } from 'lucide-react';
 import { Icon } from '../components/Icon';
 import { Button } from '../components/Button';
@@ -15,8 +16,18 @@ import { Logo } from '../components/Logo';
 import { signInRedirect } from '../lib/api';
 import { useAppInfo } from '../lib/appInfo';
 
-export function SignIn({ forbidden = false }: { forbidden?: boolean }) {
+export function SignIn({
+  forbidden = false,
+  expired = false,
+}: {
+  forbidden?: boolean;
+  /** The session ended while the console was open (401 mid-use). */
+  expired?: boolean;
+}) {
   const { projectName } = useAppInfo();
+  const location = useLocation();
+  // After an expiry, come back to the screen the engineer was on.
+  const returnTo = `${location.pathname}${location.search}`;
   return (
     <div className="signin">
       <div className="signin__card">
@@ -43,13 +54,20 @@ export function SignIn({ forbidden = false }: { forbidden?: boolean }) {
           </Banner>
         )}
 
+        {expired && !forbidden && (
+          <Banner tone="warning" title="Session expired">
+            Your session ended. Sign in again to return to where you were. Migration
+            jobs keep running on the engine while you are signed out.
+          </Banner>
+        )}
+
         {/* Single SSO action. No username/password fields — by design. */}
         <Button
           variant="primary"
           size="lg"
           block
           leftIcon={LogIn}
-          onClick={() => signInRedirect()}
+          onClick={() => signInRedirect(returnTo)}
         >
           Sign in with Microsoft
         </Button>

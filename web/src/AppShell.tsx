@@ -5,7 +5,7 @@
  * -in engineer chip. All nav is keyboard reachable; the active route is marked
  * with aria-current="page".
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -23,10 +23,11 @@ import {
 } from 'lucide-react';
 import { Icon } from './components/Icon';
 import { Logo } from './components/Logo';
+import { Banner } from './components/Banner';
 import { useTheme } from './lib/theme';
 import { useSession } from './lib/session';
 import { useAppInfo } from './lib/appInfo';
-import { signOut } from './lib/api';
+import { API_EVENTS, signOut } from './lib/api';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -45,9 +46,33 @@ export function AppShell() {
   const { projectName } = useAppInfo();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [budgetCapHit, setBudgetCapHit] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const menuBtn = useRef<HTMLButtonElement>(null);
 
   // Close the mobile drawer on navigation.
   useEffect(() => setDrawerOpen(false), [location.pathname]);
+
+  // Esc closes the overlay drawer and returns focus to its toggle.
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDrawerOpen(false);
+        menuBtn.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [drawerOpen]);
+
+  // Any write refused with `budget_exhausted` raises a persistent banner (§7.3:
+  // quota warnings persist until resolved — the counters reset at 00:00 UTC).
+  useEffect(() => {
+    const onCap = () => setBudgetCapHit(true);
+    window.addEventListener(API_EVENTS.budgetExhausted, onCap);
+    return () => window.removeEventListener(API_EVENTS.budgetExhausted, onCap);
+  }, []);
 
   const me = state.status === 'authenticated' ? state.me : null;
   const initials = me?.displayName
@@ -70,6 +95,7 @@ export function AppShell() {
       )}
 
       <aside
+        id="primary-nav"
         className={`sidebar ${drawerOpen ? 'sidebar--open' : ''}`}
         aria-label="Primary navigation"
       >
@@ -84,6 +110,7 @@ export function AppShell() {
               end={'end' in item ? item.end : undefined}
               className="nav-item"
               title={item.label}
+              aria-label={item.label}
             >
               <Icon icon={item.icon} size={20} />
               <span className="nav-item__label">{item.label}</span>
@@ -98,11 +125,13 @@ export function AppShell() {
       <div className="main-col">
         <header className="topbar">
           <button
+            ref={menuBtn}
             type="button"
             className="topbar__menu-btn"
             onClick={() => setDrawerOpen((o) => !o)}
-            aria-label="Toggle navigation"
+            aria-label={drawerOpen ? 'Close navigation' : 'Open navigation'}
             aria-expanded={drawerOpen}
+            aria-controls="primary-nav"
           >
             <Icon icon={Menu} size={20} />
           </button>
@@ -138,8 +167,14 @@ export function AppShell() {
                 style={{ width: 28, height: 28, border: 'none', background: 'transparent' }}
                 aria-label="Sign out"
                 title="Sign out"
+                disabled={signingOut}
                 onClick={() => {
-                  void signOut().finally(() => window.location.assign('/'));
+                  setSigningOut(true);
+                  // Leave even if the logout call fails: the server session is
+                  // HttpOnly, so the sign-in screen re-validates it either way.
+                  void signOut()
+                    .catch(() => undefined)
+                    .finally(() => window.location.assign('/'));
                 }}
               >
                 <Icon icon={LogOut} size={16} />
@@ -149,6 +184,16 @@ export function AppShell() {
         </header>
 
         <main className="content" id="main" tabIndex={-1}>
+          {budgetCapHit && (
+            <div className="global-alerts">
+              <Banner tone="warning" title="Daily free-tier cap reached — writes paused">
+                The control plane refused a change because a daily Cloudflare
+                free-tier counter hit its hard cap. Reads still work; changes resume
+                when the counters reset at 00:00 UTC. Running migrations continue
+                where the budget governor allows.
+              </Banner>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

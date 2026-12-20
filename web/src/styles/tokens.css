@@ -55,7 +55,8 @@
   --color-border-strong: #cbd5e1;
   --color-text-primary: #0f172a; /* Text primary */
   --color-text-secondary: #475569; /* Text secondary */
-  --color-text-muted: #94a3b8;
+  /* Muted: slate-500, 4.8:1 on white (slate-400 failed AA at 2.6:1). */
+  --color-text-muted: #64748b;
   --color-text-on-accent: #ffffff;
 
   --color-primary: #5046e5; /* Primary action */
@@ -71,6 +72,19 @@
   --color-warning-subtle: #fffbeb;
   --color-error-subtle: #fef2f2;
   --color-info-subtle: #eff6ff;
+
+  /*
+   * Text-safe functional colours (§9: text ≥ 4.5:1). The §3.3 state hues are
+   * fills/borders/icons; as 12–14px TEXT they fail AA on white and on their
+   * subtle tints (amber 2.1:1, emerald 2.5:1, crimson 3.8:1). These are the
+   * same hues one step darker — the Cyan 700 precedent from §5.2.
+   */
+  --color-success-text: #047857; /* emerald 700 */
+  --color-warning-text: #b45309; /* amber 700 */
+  --color-error-text: #b91c1c; /* red 700 */
+  /* Destructive button fill: crimson darkened so white label text is ≥ 4.5:1. */
+  --color-danger-fill: #dc2626;
+  --color-danger-fill-hover: #b91c1c;
 
   /* Sidebar is always Console Slate, both themes (§3.2, §6.2). */
   --color-sidebar-bg: #0f172a;
@@ -173,7 +187,7 @@
   --color-border-strong: #475569;
   --color-text-primary: #f1f5f9; /* Text primary */
   --color-text-secondary: #94a3b8; /* Text secondary */
-  --color-text-muted: #64748b;
+  --color-text-muted: #94a3b8; /* slate-400: slate-500 is only 3:1 on dark surfaces */
   --color-text-on-accent: #ffffff;
 
   --color-primary: #6366f1; /* lightened for dark surfaces */
@@ -190,8 +204,19 @@
   --color-error-subtle: #2c1618;
   --color-info-subtle: #0f2036;
 
-  /* Focus ring recomputed so the inner offset matches the dark background. */
-  --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--brand-entra-indigo);
+  /* On dark surfaces the §6.4 dark state colours are already text-safe. */
+  --color-success-text: #34d399;
+  --color-warning-text: #fbbf24;
+  --color-error-text: #f87171;
+  --color-danger-fill: #dc2626;
+  --color-danger-fill-hover: #b91c1c;
+
+  /*
+   * Focus ring: #5046E5 is only ~2.5:1 against #0F172A, below the 3:1 a focus
+   * indicator needs, so dark mode uses the lightened primary (§6.4).
+   */
+  --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--indigo-400);
+  --focus-ring-color: var(--indigo-400);
 
   --progress-track: #334155;
   --progress-fill: linear-gradient(90deg, #6366f1 0%, #38bdf8 100%);

@@ -34,11 +34,12 @@ import {
 import { useAsync } from '../lib/useAsync';
 import {
   tenants as tenantsApi,
-  ApiError,
+  describeError,
   type TenantSummary,
   type TenantTestResult,
 } from '../lib/api';
 import { formatDateTimeUtc } from '../lib/format';
+import { isGuid, todayUtc } from '../lib/validate';
 import type { TenantRole } from '@shared/contracts';
 
 const ROLE_TITLE: Record<TenantRole, string> = {
@@ -79,34 +80,34 @@ export function TenantConnections() {
       }
       reload();
     } catch (e) {
-      toast.error(
-        e instanceof ApiError ? e.message : 'Connection test could not run.',
-        'Test failed',
-      );
+      toast.error(describeError(e, 'Connection test could not run.'), 'Test failed');
     } finally {
       setTesting(null);
     }
   };
 
   const doDisconnect = async () => {
-    if (!disconnectTenant) return;
-    setBusyId(disconnectTenant.id);
+    const target = disconnectTenant;
+    if (!target) return;
+    setBusyId(target.id);
     try {
-      await tenantsApi.disconnect(disconnectTenant.id);
-      toast.success(`${ROLE_TITLE[disconnectTenant.role]} disconnected.`);
+      await tenantsApi.disconnect(target.id);
+      toast.success(`${ROLE_TITLE[target.role]} disconnected.`);
       setDisconnectTenant(null);
       setTestResults((prev) => {
         const next = { ...prev };
-        delete next[disconnectTenant.id];
+        delete next[target.id];
         return next;
       });
       reload();
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Disconnect failed.');
+      toast.error(describeError(e, 'Disconnect failed.'), 'Disconnect failed');
     } finally {
       setBusyId(null);
     }
   };
+
+  const initialLoad = loading && !data;
 
   return (
     <div className="section-gap">
@@ -116,21 +117,32 @@ export function TenantConnections() {
       />
 
       {error && (
-        <Banner tone="error" title="Could not load tenants">
-          The control plane is unreachable. Connection metadata will appear once it
-          responds.
+        <Banner
+          tone="error"
+          title="Could not load tenants"
+          action={
+            <Button variant="secondary" size="sm" leftIcon={RefreshCw} onClick={reload}>
+              Retry
+            </Button>
+          }
+        >
+          {describeError(error, 'The control plane is unreachable.')} Connection
+          actions are disabled until the current state is known.
         </Banner>
       )}
 
       <div className="grid-cards grid-2">
         {(['source', 'destination'] as TenantRole[]).map((role) => {
           const t = byRole(role);
-          const status = t?.status ?? 'disconnected';
+          // Never show "disconnected" (and a Connect button) while the real
+          // state is unknown — that invites connecting a second tenant.
+          const status =
+            initialLoad || (error && !data) ? 'loading' : (t?.status ?? 'disconnected');
           return (
             <StatusCard
               key={role}
               role={role}
-              status={loading && !t ? 'disconnected' : status}
+              status={status}
               tenantId={t?.tenantId}
               clientId={t?.clientId}
               secretExpiry={t?.secretExpiry}
@@ -236,16 +248,17 @@ export function TenantConnections() {
         open={Boolean(disconnectTenant)}
         onClose={() => setDisconnectTenant(null)}
         onConfirm={doDisconnect}
-        loading={busyId === disconnectTenant?.id}
+        loading={Boolean(disconnectTenant) && busyId === disconnectTenant?.id}
         title="Disconnect tenant"
         confirmLabel="Disconnect tenant"
         typedConfirmation={disconnectTenant?.tenantId}
         consequence={
           <>
             Disconnecting the <strong>{disconnectTenant && ROLE_TITLE[disconnectTenant.role]}</strong>{' '}
-            permanently removes its encrypted client secret and connection metadata
-            from D1. Any queued or running jobs for this tenant will fail on their
-            next token request. This cannot be undone.
+            (<span className="mono text-xs">{disconnectTenant?.tenantId}</span>) permanently
+            removes its encrypted client secret and connection metadata from D1. Any
+            queued or running jobs for this tenant will fail on their next token
+            request. This cannot be undone.
           </>
         }
       />
@@ -269,10 +282,11 @@ function ConsentChecklist({ result }: { result: TenantTestResult }) {
               icon={s.granted ? CheckCircle2 : XCircle}
               size={16}
               color={
-                s.granted ? 'var(--color-success)' : 'var(--color-error)'
+                s.granted ? 'var(--color-success-text)' : 'var(--color-error-text)'
               }
             />
             <span className="scope-list__scope">{s.scope}</span>
+            <span className="sr-only">{s.granted ? ' — granted' : ' — not granted'}</span>
             {s.purpose && <span className="scope-list__purpose">{s.purpose}</span>}
           </li>
         ))}
@@ -288,6 +302,33 @@ function ConsentChecklist({ result }: { result: TenantTestResult }) {
 }
 
 /* ---- Connect modal (create tenant) ---- */
+export function validateConnectForm(v: {
+  tenantId: string;
+  clientId: string;
+  clientSecret: string;
+  secretExpiry: string;
+}): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if (!isGuid(v.tenantId)) {
+    errors.tenantId = 'Enter the Directory (tenant) ID as a GUID, e.g. 00000000-0000-0000-0000-000000000000.';
+  }
+  if (!isGuid(v.clientId)) {
+    errors.clientId = 'Enter the Application (client) ID as a GUID.';
+  } else if (isGuid(v.tenantId) && v.clientId.trim().toLowerCase() === v.tenantId.trim().toLowerCase()) {
+    errors.clientId = 'The client ID is the same as the tenant ID — copy the Application (client) ID instead.';
+  }
+  if (isGuid(v.clientSecret)) {
+    // A GUID here is almost always the secret's ID column, not its value.
+    errors.clientSecret = 'This looks like the secret ID. Paste the secret VALUE instead.';
+  } else if (v.clientSecret.trim().length < 8) {
+    errors.clientSecret = 'Enter the client secret value.';
+  }
+  if (v.secretExpiry && v.secretExpiry < todayUtc()) {
+    errors.secretExpiry = 'This date is in the past — the secret would already be expired.';
+  }
+  return errors;
+}
+
 function ConnectModal({
   role,
   onClose,
@@ -301,16 +342,12 @@ function ConnectModal({
   const [tenantId, setTenantId] = useState('');
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
+  const [secretExpiry, setSecretExpiry] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const guid = /^[0-9a-fA-F-]{36}$/;
-
   const submit = async () => {
-    const next: Record<string, string> = {};
-    if (!guid.test(tenantId.trim())) next.tenantId = 'Enter a valid tenant GUID.';
-    if (!guid.test(clientId.trim())) next.clientId = 'Enter a valid client (application) GUID.';
-    if (clientSecret.trim().length < 8) next.clientSecret = 'Enter the client secret value.';
+    const next = validateConnectForm({ tenantId, clientId, clientSecret, secretExpiry });
     setErrors(next);
     if (Object.keys(next).length) return;
 
@@ -320,14 +357,15 @@ function ConnectModal({
         role,
         tenantId: tenantId.trim(),
         clientId: clientId.trim(),
-        clientSecret,
+        clientSecret: clientSecret.trim(),
+        ...(secretExpiry ? { secretExpiry } : {}),
       });
       // Clear the plaintext secret from state immediately after send.
       setClientSecret('');
       toast.success(`${ROLE_TITLE[role]} connected. Run a test to verify scopes.`);
       onConnected();
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Could not save tenant.');
+      toast.error(describeError(e, 'Could not save tenant.'), 'Connection not saved');
     } finally {
       setSubmitting(false);
     }
@@ -337,6 +375,8 @@ function ConnectModal({
     <Modal
       open
       onClose={onClose}
+      dismissable={!submitting}
+      onSubmit={() => void submit()}
       title={`Connect ${ROLE_TITLE[role]}`}
       footer={
         <>
@@ -344,8 +384,8 @@ function ConnectModal({
             Cancel
           </Button>
           <Button
+            type="submit"
             variant="primary"
-            onClick={() => void submit()}
             loading={submitting}
             loadingLabel="Encrypting & saving…"
           >
@@ -368,6 +408,8 @@ function ConnectModal({
           onChange={(e) => setTenantId(e.target.value)}
           placeholder="00000000-0000-0000-0000-000000000000"
           className="input--mono"
+          autoComplete="off"
+          spellCheck={false}
           error={errors.tenantId}
         />
         <Input
@@ -377,6 +419,8 @@ function ConnectModal({
           onChange={(e) => setClientId(e.target.value)}
           placeholder="00000000-0000-0000-0000-000000000000"
           className="input--mono"
+          autoComplete="off"
+          spellCheck={false}
           error={errors.clientId}
         />
         <Input
@@ -388,6 +432,15 @@ function ConnectModal({
           placeholder="Paste the secret value (write-only)"
           hint="Stored encrypted; masked as metadata after save."
           error={errors.clientSecret}
+        />
+        <Input
+          label="Secret expiry (optional)"
+          type="date"
+          value={secretExpiry}
+          min={todayUtc()}
+          onChange={(e) => setSecretExpiry(e.target.value)}
+          hint="From the App Registration's Certificates & secrets blade. Lets the console warn 30 days before it lapses."
+          error={errors.secretExpiry}
         />
       </div>
     </Modal>
@@ -408,24 +461,27 @@ function RotateModal({
   const [clientSecret, setClientSecret] = useState('');
   const [expiry, setExpiry] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [errors, setErrors] = useState<{ secret?: string; expiry?: string }>({});
 
   const submit = async () => {
-    if (clientSecret.trim().length < 8) {
-      setErr('Enter the new client secret value.');
-      return;
-    }
+    const next: { secret?: string; expiry?: string } = {};
+    if (isGuid(clientSecret)) next.secret = 'This looks like the secret ID. Paste the secret VALUE instead.';
+    else if (clientSecret.trim().length < 8) next.secret = 'Enter the new client secret value.';
+    if (expiry && expiry < todayUtc()) next.expiry = 'This date is in the past.';
+    setErrors(next);
+    if (next.secret || next.expiry) return;
+
     setSubmitting(true);
     try {
       await tenantsApi.rotateSecret(tenant.id, {
-        clientSecret,
-        secretExpiry: expiry || undefined,
+        clientSecret: clientSecret.trim(),
+        ...(expiry ? { secretExpiry: expiry } : {}),
       });
       setClientSecret('');
       toast.success('Client secret rotated. Run a connection test to verify.');
       onRotated();
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Rotation failed.');
+      toast.error(describeError(e, 'Rotation failed.'), 'Rotation failed');
     } finally {
       setSubmitting(false);
     }
@@ -435,18 +491,15 @@ function RotateModal({
     <Modal
       open
       onClose={onClose}
+      dismissable={!submitting}
+      onSubmit={() => void submit()}
       title={`Rotate secret — ${ROLE_TITLE[tenant.role]}`}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
-          <Button
-            variant="primary"
-            onClick={() => void submit()}
-            loading={submitting}
-            loadingLabel="Encrypting…"
-          >
+          <Button type="submit" variant="primary" loading={submitting} loadingLabel="Encrypting…">
             Rotate secret
           </Button>
         </>
@@ -463,14 +516,16 @@ function RotateModal({
           secret
           value={clientSecret}
           onChange={(e) => setClientSecret(e.target.value)}
-          error={err}
+          error={errors.secret}
         />
         <Input
           label="Secret expiry (optional)"
           type="date"
           value={expiry}
+          min={todayUtc()}
           onChange={(e) => setExpiry(e.target.value)}
-          hint="Shown as metadata so the console can warn before expiry."
+          hint="Leave blank to keep the current expiry metadata."
+          error={errors.expiry}
         />
       </div>
     </Modal>

@@ -3,10 +3,10 @@
  *
  * Per-user drill-down: items succeeded / skipped / failed, error classes, data
  * volume, duration, and delta-pass summary — with CSV export. The user picker on
- * the left drives the report panel on the right.
+ * the left drives the report panel on the right; the selected user and the
+ * picker filter are kept in the URL (?user=&q=) so a report link can be shared.
  */
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import {
   FileBarChart2,
   Download,
@@ -14,35 +14,56 @@ import {
   MinusCircle,
   XCircle,
   ArrowRight,
+  RefreshCw,
 } from 'lucide-react';
 import {
   Card,
   PageHeader,
   Button,
+  ButtonLink,
   Badge,
   StatusBadge,
   Banner,
   DataGrid,
   EmptyState,
+  Input,
   WorkloadPill,
   Icon,
+  useToast,
   type Column,
 } from '../components';
 import { useAsync } from '../lib/useAsync';
-import { migrationUsers as usersApi, reports as reportsApi } from '../lib/api';
+import { useQueryState } from '../lib/useQueryState';
+import {
+  migrationUsers as usersApi,
+  reports as reportsApi,
+  ApiError,
+  describeError,
+} from '../lib/api';
 import { formatBytes, formatDuration, formatCount } from '../lib/format';
 import type { MigrationUser, PerUserReport } from '@shared/contracts';
 
 export function MigrationReports() {
   const usersState = useAsync<MigrationUser[]>((s) => usersApi.list(s), []);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useQueryState('user');
+  const [filter, setFilter] = useQueryState('q');
 
   const users = usersState.data ?? [];
+  const needle = filter.trim().toLowerCase();
+  const shown = needle
+    ? users.filter(
+        (u) =>
+          u.sourceEmail.toLowerCase().includes(needle) ||
+          (u.targetUpn ?? '').toLowerCase().includes(needle),
+      )
+    : users;
+  const selectedExists = users.some((u) => u.id === selectedId);
 
-  // Auto-select the first user once loaded.
+  // Auto-select the first user once loaded (or when a stale ?user= is gone).
   useEffect(() => {
-    if (!selectedId && users.length > 0) setSelectedId(users[0]!.id);
-  }, [users, selectedId]);
+    if (users.length > 0 && (!selectedId || !selectedExists)) setSelectedId(users[0]!.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [users, selectedId, selectedExists]);
 
   return (
     <div className="section-gap">
@@ -52,56 +73,84 @@ export function MigrationReports() {
       />
 
       {usersState.error && (
-        <Banner tone="error" title="Could not load users">
-          The control plane is unreachable. Reports will appear once it responds.
+        <Banner
+          tone="error"
+          title="Could not load users"
+          action={
+            <Button variant="secondary" size="sm" leftIcon={RefreshCw} onClick={usersState.reload}>
+              Retry
+            </Button>
+          }
+        >
+          {describeError(usersState.error, 'The control plane is unreachable.')}
         </Banner>
       )}
 
-      {!usersState.loading && users.length === 0 ? (
+      {!usersState.loading && !usersState.error && users.length === 0 ? (
         <Card>
           <EmptyState
             icon={FileBarChart2}
             message="No migrations to report on yet. Queue and run jobs to generate per-user reports."
             action={
-              <Link to="/mapping">
-                <Button variant="primary" rightIcon={ArrowRight}>
-                  Go to Mapping
-                </Button>
-              </Link>
+              <ButtonLink to="/mapping" variant="primary" rightIcon={ArrowRight}>
+                Go to Mapping
+              </ButtonLink>
             }
           />
         </Card>
       ) : (
-        <div className="grid-cards" style={{ gridTemplateColumns: '280px 1fr', gap: 'var(--space-4)' }}>
-          <Card title="Users" flush>
-            {usersState.loading ? (
-              <div style={{ padding: 'var(--space-4)' }}>
+        <div className="grid-cards" style={{ gridTemplateColumns: '280px minmax(0, 1fr)', gap: 'var(--space-4)', alignItems: 'start' }}>
+          <Card title="Users" subtitle={users.length ? `${formatCount(users.length)} in the queue` : undefined} flush>
+            {usersState.loading && !usersState.data ? (
+              <div style={{ padding: 'var(--space-4)' }} aria-busy="true">
+                <span className="sr-only">Loading users…</span>
                 <div className="skeleton" style={{ height: 40, marginBottom: 8 }} />
                 <div className="skeleton" style={{ height: 40 }} />
               </div>
             ) : (
-              <ul style={{ listStyle: 'none', margin: 0, padding: 'var(--space-2)' }}>
-                {users.map((u) => (
-                  <li key={u.id}>
-                    <button
-                      type="button"
-                      className="list-btn"
-                      aria-current={selectedId === u.id ? 'true' : undefined}
-                      onClick={() => setSelectedId(u.id)}
-                    >
-                      <span className="stack" style={{ minWidth: 0, alignItems: 'flex-start' }}>
-                        <span className="text-sm" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 210 }}>
-                          {u.sourceEmail}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <>
+                {users.length > 8 && (
+                  <div style={{ padding: 'var(--space-3) var(--space-3) 0' }} role="search">
+                    <Input
+                      type="search"
+                      aria-label="Filter users"
+                      placeholder="Filter users…"
+                      value={filter}
+                      onChange={(e) => setFilter(e.target.value)}
+                    />
+                  </div>
+                )}
+                {shown.length === 0 ? (
+                  <p className="text-sm muted" style={{ padding: 'var(--space-4)' }}>
+                    No users match “{filter}”.
+                  </p>
+                ) : (
+                  <ul
+                    aria-label="Migration users"
+                    style={{ listStyle: 'none', margin: 0, padding: 'var(--space-2)', maxHeight: '70vh', overflowY: 'auto' }}
+                  >
+                    {shown.map((u) => (
+                      <li key={u.id}>
+                        <button
+                          type="button"
+                          className="list-btn"
+                          aria-current={selectedId === u.id ? 'true' : undefined}
+                          onClick={() => setSelectedId(u.id)}
+                          title={u.sourceEmail}
+                        >
+                          <span className="text-sm" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 230 }}>
+                            {u.sourceEmail}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
             )}
           </Card>
 
-          {selectedId ? (
+          {selectedId && selectedExists ? (
             <ReportPanel migrationUserId={selectedId} />
           ) : (
             <Card>
@@ -115,25 +164,54 @@ export function MigrationReports() {
 }
 
 function ReportPanel({ migrationUserId }: { migrationUserId: string }) {
-  const { data, loading, error } = useAsync<PerUserReport>(
+  const toast = useToast();
+  const [exporting, setExporting] = useState(false);
+  const { data, loading, error, reload } = useAsync<PerUserReport>(
     (s) => reportsApi.get(migrationUserId, s),
     [migrationUserId],
   );
 
-  if (loading) {
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      await reportsApi.exportCsv(migrationUserId);
+    } catch (e) {
+      toast.error(describeError(e, 'The report could not be exported.'), 'Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  if (loading && !data) {
     return (
       <Card>
-        <div className="skeleton" style={{ height: 24, width: 240, marginBottom: 16 }} />
-        <div className="skeleton" style={{ height: 120 }} />
+        <div aria-busy="true">
+          <span className="sr-only">Loading report…</span>
+          <div className="skeleton" style={{ height: 24, width: 240, marginBottom: 16 }} />
+          <div className="skeleton" style={{ height: 120 }} />
+        </div>
       </Card>
     );
   }
 
   if (error || !data) {
+    const notFound = error instanceof ApiError && error.code === 'not_found';
     return (
       <Card>
-        <Banner tone="warning" title="Report unavailable">
-          No report data for this user yet, or the control plane is unreachable.
+        <Banner
+          tone={notFound ? 'warning' : 'error'}
+          title={notFound ? 'No report for this user' : 'Report unavailable'}
+          action={
+            notFound ? undefined : (
+              <Button variant="secondary" size="sm" leftIcon={RefreshCw} onClick={reload}>
+                Retry
+              </Button>
+            )
+          }
+        >
+          {notFound
+            ? 'This user is no longer in the migration queue.'
+            : describeError(error, 'The control plane is unreachable.')}
         </Banner>
       </Card>
     );
@@ -160,9 +238,10 @@ function ReportPanel({ migrationUserId }: { migrationUserId: string }) {
     {
       key: 'succeeded',
       header: 'Succeeded',
+      sortValue: (w) => w.itemsSucceeded,
       cell: (w) => (
         <span className="row gap-1 tabular-nums">
-          <Icon icon={CheckCircle2} size={14} color="var(--color-success)" />
+          <Icon icon={CheckCircle2} size={14} color="var(--color-success-text)" />
           {formatCount(w.itemsSucceeded)}
         </span>
       ),
@@ -170,9 +249,10 @@ function ReportPanel({ migrationUserId }: { migrationUserId: string }) {
     {
       key: 'skipped',
       header: 'Skipped',
+      sortValue: (w) => w.itemsSkipped,
       cell: (w) => (
         <span className="row gap-1 tabular-nums">
-          <Icon icon={MinusCircle} size={14} color="var(--color-warning)" />
+          <Icon icon={MinusCircle} size={14} color="var(--color-warning-text)" />
           {formatCount(w.itemsSkipped)}
         </span>
       ),
@@ -180,17 +260,19 @@ function ReportPanel({ migrationUserId }: { migrationUserId: string }) {
     {
       key: 'failed',
       header: 'Failed',
+      sortValue: (w) => w.itemsFailed,
       cell: (w) => (
         <span className="row gap-1 tabular-nums">
-          <Icon icon={XCircle} size={14} color="var(--color-error)" />
+          <Icon icon={XCircle} size={14} color="var(--color-error-text)" />
           {formatCount(w.itemsFailed)}
         </span>
       ),
     },
-    { key: 'bytes', header: 'Volume', cell: (w) => <span className="tabular-nums">{formatBytes(w.bytes)}</span> },
+    { key: 'bytes', header: 'Volume', sortValue: (w) => w.bytes, cell: (w) => <span className="tabular-nums">{formatBytes(w.bytes)}</span> },
     {
       key: 'duration',
       header: 'Duration',
+      sortValue: (w) => w.durationSec,
       cell: (w) => <span className="tabular-nums">{formatDuration(w.durationSec)}</span>,
     },
     {
@@ -203,13 +285,19 @@ function ReportPanel({ migrationUserId }: { migrationUserId: string }) {
   return (
     <Card
       title={data.sourceEmail}
-      subtitle={<span className="mono text-xs">→ {data.targetUpn}</span>}
+      subtitle={<span className="mono text-xs">→ {data.targetUpn || 'target not resolved'}</span>}
       actions={
-        <a href={reportsApi.exportUrl(migrationUserId)} download>
-          <Button variant="secondary" size="sm" leftIcon={Download}>
-            Export CSV
-          </Button>
-        </a>
+        <Button
+          variant="secondary"
+          size="sm"
+          leftIcon={Download}
+          loading={exporting}
+          loadingLabel="Exporting…"
+          disabled={data.workloads.length === 0}
+          onClick={() => void exportCsv()}
+        >
+          Export CSV
+        </Button>
       }
       flush
     >
@@ -230,7 +318,12 @@ function ReportPanel({ migrationUserId }: { migrationUserId: string }) {
         rows={data.workloads}
         rowKey={(w) => w.workload}
         caption={`Per-workload report for ${data.sourceEmail}`}
-        emptyState={<EmptyState icon={FileBarChart2} message="No workload results recorded for this user." />}
+        emptyState={
+          <EmptyState
+            icon={FileBarChart2}
+            message="No workload results recorded for this user yet. Results appear once jobs start."
+          />
+        }
       />
       <p className="panel-note" style={{ padding: 'var(--space-4) var(--space-6)' }}>
         Skipped/failed items are recorded at item level (item ID, folder path, error

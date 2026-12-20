@@ -6,12 +6,16 @@
  * Connections — secrets are never entered or shown here) and the VM ↔ control
  * -plane service-token auth model.
  *
+ * Saving sends ONLY the fields the engineer changed, never `paused` (that flag
+ * belongs to the budget governor — echoing a stale value back could un-pause
+ * the engine). Every field is validated against the same bounds the Worker
+ * enforces (worker/src/routes/config.ts) before anything is sent.
+ *
  * SECURITY: this screen never displays or accepts secrets. The master
  * encryption key and OIDC/tenant secrets live only in the Worker (Worker Secret
  * + envelope-encrypted D1). Rotation happens via re-entry on the Tenant screen.
  */
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Save,
   KeyRound,
@@ -20,11 +24,14 @@ import {
   Clock,
   Gauge,
   ArrowRight,
+  RefreshCw,
+  Undo2,
 } from 'lucide-react';
 import {
   Card,
   PageHeader,
   Button,
+  ButtonLink,
   Input,
   Banner,
   Badge,
@@ -32,76 +39,232 @@ import {
   useToast,
 } from '../components';
 import { useAsync } from '../lib/useAsync';
-import { config as configApi, ApiError } from '../lib/api';
+import { setPollFloorSec } from '../lib/usePoll';
+import {
+  config as configApi,
+  describeError,
+  ApiError,
+  type AppConfig,
+  type AppConfigPatch,
+} from '../lib/api';
 import { formatBytes } from '../lib/format';
-import type { EngineConfig } from '@shared/contracts';
+import { validateIntRange } from '../lib/validate';
 
-/**
- * The api-spec config endpoint covers "concurrency, retention, poll floor".
- * EngineConfig (contracts.ts) enumerates the engine fields; retention lives in
- * the same config store, so we model it as an optional extension here.
- */
-type AppConfig = EngineConfig & { auditRetentionDays?: number };
+/** Editable numeric fields and the bounds the Worker enforces. */
+export const FIELD_BOUNDS = {
+  perMailboxConcurrency: { min: 1, max: 10 },
+  perTenantConcurrency: { min: 1, max: 20 },
+  exchangeExportBatchSize: { min: 1, max: 20 },
+  itemMaxRetries: { min: 0, max: 20 },
+  onedriveUploadSessionThresholdBytes: { min: 1_048_576, max: 268_435_456 },
+  minPollIntervalSec: { min: 30, max: 3600 },
+  auditRetentionDays: { min: 1, max: 365 },
+} as const;
+
+export type FieldKey = keyof typeof FIELD_BOUNDS;
+const FIELD_KEYS = Object.keys(FIELD_BOUNDS) as FieldKey[];
+
+type FormValues = Record<FieldKey, string>;
+
+function toForm(cfg: AppConfig): FormValues {
+  const out = {} as FormValues;
+  for (const k of FIELD_KEYS) {
+    const v = cfg[k as keyof AppConfig];
+    out[k] = v == null ? '' : String(v);
+  }
+  return out;
+}
+
+/** Fields the server actually returned (others are not shown or sent). */
+export function presentKeys(cfg: AppConfig): FieldKey[] {
+  return FIELD_KEYS.filter((k) => typeof cfg[k as keyof AppConfig] === 'number');
+}
+
+/** Validate the given fields; returns per-field error messages. */
+export function validateConfigForm(
+  values: FormValues,
+  keys: FieldKey[] = FIELD_KEYS,
+): Partial<Record<FieldKey, string>> {
+  const errors: Partial<Record<FieldKey, string>> = {};
+  for (const k of keys) {
+    const { min, max } = FIELD_BOUNDS[k];
+    const err = validateIntRange(values[k], min, max);
+    if (err) errors[k] = err;
+  }
+  return errors;
+}
+
+/** Only the fields that differ from the server copy — never `paused`. */
+export function diffConfig(original: AppConfig, values: FormValues): AppConfigPatch {
+  const patch: AppConfigPatch = {};
+  for (const k of presentKeys(original)) {
+    const next = Number(values[k]);
+    if (values[k].trim() !== '' && next !== original[k as keyof AppConfig]) {
+      (patch as Record<string, number>)[k] = next;
+    }
+  }
+  return patch;
+}
 
 export function Settings() {
   const toast = useToast();
-  const { data, loading, error } = useAsync<EngineConfig>((s) => configApi.get(s), []);
-  const [form, setForm] = useState<AppConfig | null>(null);
+  const { data, loading, error, reload, setData } = useAsync<AppConfig>((s) => configApi.get(s), []);
+  const [form, setForm] = useState<FormValues | null>(null);
+  const [touched, setTouched] = useState<Partial<Record<FieldKey, boolean>>>({});
+  const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  // Seed the form from the server copy (initial load and after a reload).
   useEffect(() => {
-    if (data) setForm({ auditRetentionDays: 90, ...(data as AppConfig) });
+    if (data) {
+      setForm(toForm(data));
+      setTouched({});
+      setSubmitted(false);
+    }
   }, [data]);
 
-  const setNum = (key: keyof AppConfig, value: string) =>
-    setForm((f) => (f ? { ...f, [key]: Number(value) } : f));
+  const keys = useMemo(() => (data ? presentKeys(data) : []), [data]);
+  const errors = useMemo(() => (form ? validateConfigForm(form, keys) : {}), [form, keys]);
+  const patch = useMemo(() => (form && data ? diffConfig(data, form) : {}), [form, data]);
+  const dirty = Object.keys(patch).length > 0;
+  const hasErrors = Object.keys(errors).length > 0;
+
+  // Warn before leaving with unsaved changes.
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirty]);
+
+  const set = (key: FieldKey, value: string) =>
+    setForm((f) => (f ? { ...f, [key]: value } : f));
+
+  const errorFor = (key: FieldKey) =>
+    (touched[key] || submitted) && errors[key] ? errors[key]! : null;
 
   const save = async () => {
-    if (!form) return;
+    setSubmitted(true);
+    if (!form || !data || hasErrors || !dirty) return;
     setSaving(true);
     try {
-      // config.update takes Partial<EngineConfig>; the retention key is carried
-      // through the same endpoint (see AppConfig note above).
-      await configApi.update(form as Partial<EngineConfig>);
-      toast.success('Engine configuration saved.');
+      const saved = await configApi.update(patch);
+      if (saved) {
+        setData(() => saved);
+        setPollFloorSec(saved.minPollIntervalSec);
+      } else {
+        reload();
+      }
+      toast.success(
+        `Saved ${Object.keys(patch).length} setting${Object.keys(patch).length === 1 ? '' : 's'}. The engine picks changes up on its next config poll.`,
+      );
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Could not save configuration.');
+      toast.error(
+        e instanceof ApiError && e.code === 'validation'
+          ? `The control plane rejected the change: ${e.message}`
+          : describeError(e, 'Could not save configuration.'),
+        'Settings not saved',
+      );
     } finally {
       setSaving(false);
     }
   };
 
+  const numberField = (
+    key: FieldKey,
+    label: string,
+    hint: string,
+    extra: { mono?: boolean } = {},
+  ) => {
+    const { min, max } = FIELD_BOUNDS[key];
+    return (
+      <Input
+        label={label}
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        step={1}
+        required
+        className={extra.mono ? 'input--mono' : undefined}
+        value={form?.[key] ?? ''}
+        onChange={(e) => set(key, e.target.value)}
+        onBlur={() => setTouched((t) => ({ ...t, [key]: true }))}
+        hint={hint}
+        error={errorFor(key)}
+      />
+    );
+  };
+
+  const showForm = Boolean(form && data);
+
   return (
-    <div className="section-gap">
+    <form
+      className="section-gap"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
       <PageHeader
         title="Settings"
         description="Engine runtime configuration, secret rotation, and the VM service-token status. Conservative defaults are tuned to stay inside the Cloudflare Free Tier."
         actions={
-          <Button
-            variant="primary"
-            leftIcon={Save}
-            loading={saving}
-            loadingLabel="Saving…"
-            disabled={!form}
-            onClick={() => void save()}
-          >
-            Save changes
-          </Button>
+          <>
+            {dirty && (
+              <Button
+                variant="ghost"
+                leftIcon={Undo2}
+                disabled={saving}
+                onClick={() => data && setForm(toForm(data))}
+              >
+                Discard changes
+              </Button>
+            )}
+            <Button
+              type="submit"
+              variant="primary"
+              leftIcon={Save}
+              loading={saving}
+              loadingLabel="Saving…"
+              disabled={!showForm || !dirty}
+            >
+              {dirty ? `Save changes (${Object.keys(patch).length})` : 'Save changes'}
+            </Button>
+          </>
         }
       />
 
-      {error && (
-        <Banner tone="error" title="Could not load configuration">
-          The control plane is unreachable. Defaults are shown; saving is disabled
-          until it responds.
+      {error && !data && (
+        <Banner
+          tone="error"
+          title="Could not load configuration"
+          action={
+            <Button variant="secondary" size="sm" leftIcon={RefreshCw} onClick={reload}>
+              Retry
+            </Button>
+          }
+        >
+          {describeError(error, 'The control plane is unreachable.')} Settings can’t be
+          edited until the current values are known.
         </Banner>
       )}
 
-      {form?.paused && (
+      {submitted && hasErrors && (
+        <Banner tone="error" title="Fix the highlighted fields">
+          Some values are outside the range the control plane accepts.
+        </Banner>
+      )}
+
+      {data?.paused && (
         <Banner tone="warning" title="Budget governor active">
           The free-tier budget governor has paused non-essential work. The engine is
           idling until daily counters reset (UTC) or usage falls below the soft
-          threshold.
+          threshold. This flag is managed by the governor and can’t be changed here.
         </Banner>
       )}
 
@@ -114,52 +277,20 @@ export function Settings() {
         }
         subtitle="Concurrency caps and retry budget. Lower values are gentler on Graph throttling."
       >
-        {loading || !form ? (
-          <SkeletonForm />
+        {!showForm ? (
+          <SkeletonForm failed={Boolean(error) && !loading} />
         ) : (
           <div className="grid-cards grid-2">
-            <Input
-              label="Per-mailbox concurrency"
-              type="number"
-              min={1}
-              value={form.perMailboxConcurrency}
-              onChange={(e) => setNum('perMailboxConcurrency', e.target.value)}
-              hint="Parallel operations against a single mailbox."
-            />
-            <Input
-              label="Per-tenant concurrency"
-              type="number"
-              min={1}
-              value={form.perTenantConcurrency}
-              onChange={(e) => setNum('perTenantConcurrency', e.target.value)}
-              hint="Parallel mailboxes/drives per tenant."
-            />
-            <Input
-              label="Exchange export batch size"
-              type="number"
-              min={1}
-              max={20}
-              value={form.exchangeExportBatchSize}
-              onChange={(e) => setNum('exchangeExportBatchSize', e.target.value)}
-              hint="Graph hard limit is 20 items per exportItems call."
-            />
-            <Input
-              label="Item retry budget"
-              type="number"
-              min={0}
-              value={form.itemMaxRetries}
-              onChange={(e) => setNum('itemMaxRetries', e.target.value)}
-              hint="Retries before an item is skip-and-logged."
-            />
-            <Input
-              label="OneDrive upload-session threshold (bytes)"
-              type="number"
-              min={0}
-              className="input--mono"
-              value={form.onedriveUploadSessionThresholdBytes}
-              onChange={(e) => setNum('onedriveUploadSessionThresholdBytes', e.target.value)}
-              hint={`Files above this use resumable sessions (${formatBytes(form.onedriveUploadSessionThresholdBytes)}). Graph: > 4 MB.`}
-            />
+            {numberField('perMailboxConcurrency', 'Per-mailbox concurrency', 'Parallel operations against a single mailbox (1–10).')}
+            {numberField('perTenantConcurrency', 'Per-tenant concurrency', 'Parallel mailboxes/drives per tenant (1–20).')}
+            {numberField('exchangeExportBatchSize', 'Exchange export batch size', 'Graph hard limit is 20 items per exportItems call.')}
+            {numberField('itemMaxRetries', 'Item retry budget', 'Retries before an item is skip-and-logged (0–20).')}
+            {numberField(
+              'onedriveUploadSessionThresholdBytes',
+              'OneDrive upload-session threshold (bytes)',
+              `Files above this use resumable sessions (currently ${formatBytes(Number(form?.onedriveUploadSessionThresholdBytes) || 0)}). Graph requires > 4 MB; range 1–256 MB.`,
+              { mono: true },
+            )}
           </div>
         )}
       </Card>
@@ -173,27 +304,21 @@ export function Settings() {
         }
         subtitle="Server-enforced poll floor and audit retention keep Cloudflare usage inside Free Tier."
       >
-        {loading || !form ? (
-          <SkeletonForm />
+        {!showForm ? (
+          <SkeletonForm failed={Boolean(error) && !loading} />
         ) : (
           <div className="grid-cards grid-2">
-            <Input
-              label="Minimum poll interval (seconds)"
-              type="number"
-              min={30}
-              value={form.minPollIntervalSec}
-              onChange={(e) => setNum('minPollIntervalSec', e.target.value)}
-              hint="Floor is 30s — the engine and UI must not poll faster (D1 write budget)."
-            />
-            <Input
-              label="Audit retention (days)"
-              type="number"
-              min={1}
-              max={90}
-              value={form.auditRetentionDays ?? 90}
-              onChange={(e) => setNum('auditRetentionDays', e.target.value)}
-              hint="Rolling window; export to CSV before pruning. Max 90 (D1 storage)."
-            />
+            {numberField(
+              'minPollIntervalSec',
+              'Minimum poll interval (seconds)',
+              'Floor is 30s — the engine and this console never poll faster (D1 write budget).',
+            )}
+            {keys.includes('auditRetentionDays') &&
+              numberField(
+                'auditRetentionDays',
+                'Audit retention (days)',
+                'Rolling window; export to CSV before pruning. Default 90.',
+              )}
           </div>
         )}
       </Card>
@@ -206,11 +331,9 @@ export function Settings() {
           </span>
         }
         actions={
-          <Link to="/tenants">
-            <Button variant="secondary" size="sm" rightIcon={ArrowRight}>
-              Tenant Connections
-            </Button>
-          </Link>
+          <ButtonLink to="/tenants" variant="secondary" size="sm" rightIcon={ArrowRight}>
+            Tenant Connections
+          </ButtonLink>
         }
       >
         <Banner tone="info" title="Secrets are never entered or shown on this screen">
@@ -250,21 +373,26 @@ export function Settings() {
               credential is independently revocable.
             </dd>
             <dt>Live health</dt>
-            <dd>
-              <Badge variant="neutral">Reported via job heartbeat</Badge>
+            <dd className="text-sm muted">
+              Not reported to the console yet. Check job “Updated” times in the
+              Migration Monitor: jobs that stop updating suggest the engine is down.
             </dd>
           </dl>
         </div>
       </Card>
-    </div>
+    </form>
   );
 }
 
-function SkeletonForm() {
+function SkeletonForm({ failed }: { failed: boolean }) {
+  if (failed) {
+    return <p className="text-sm muted">Unavailable until the configuration loads.</p>;
+  }
   return (
-    <div className="grid-cards grid-2">
+    <div className="grid-cards grid-2" aria-busy="true">
+      <span className="sr-only">Loading configuration…</span>
       {Array.from({ length: 4 }).map((_, i) => (
-        <div key={i} className="stack gap-2">
+        <div key={i} className="stack gap-2" aria-hidden="true">
           <div className="skeleton" style={{ height: 14, width: 140 }} />
           <div className="skeleton" style={{ height: 36 }} />
         </div>

@@ -248,6 +248,27 @@ export interface EngineConfig {
   paused: boolean;
 }
 
+/** Lowest audit retention the Worker accepts: lowering it deletes evidence at the next prune. */
+export const MIN_AUDIT_RETENTION_DAYS = 30;
+
+/**
+ * Bounds `PATCH /api/config` enforces for each tunable (inclusive). The Worker validates against
+ * this table and the Settings screen validates against it before sending, so the two can't drift.
+ * `GET /api/config` returns EngineConfig plus `auditRetentionDays`.
+ */
+export const CONFIG_BOUNDS = {
+  minPollIntervalSec: { min: 30, max: 3600, integer: true }, // never below the 30s floor
+  perMailboxConcurrency: { min: 1, max: 10, integer: true },
+  perTenantConcurrency: { min: 1, max: 20, integer: true },
+  exchangeExportBatchSize: { min: 1, max: 20, integer: true }, // Graph hard limit
+  onedriveUploadSessionThresholdBytes: { min: 1_048_576, max: 268_435_456, integer: true },
+  itemMaxRetries: { min: 0, max: 20, integer: true },
+  auditRetentionDays: { min: MIN_AUDIT_RETENTION_DAYS, max: 365, integer: true },
+  budgetSoftFraction: { min: 0.5, max: 0.99, integer: false },
+} as const satisfies Record<string, { min: number; max: number; integer: boolean }>;
+
+export type ConfigKey = keyof typeof CONFIG_BOUNDS;
+
 /* ------------------------------------------------------------------ *
  * UI-facing summaries
  * ------------------------------------------------------------------ */

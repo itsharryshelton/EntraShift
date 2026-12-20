@@ -17,8 +17,9 @@ import type { Env } from './env';
 import { getAllConfig, num } from './db/config';
 import { accrueUsage, flushUsage } from './lib/budget';
 import { pruneStmt as pruneThroughputStmt } from './db/throughput';
+import { MIN_AUDIT_RETENTION_DAYS } from '@shared/contracts';
 
-export const MIN_AUDIT_RETENTION_DAYS = 30;
+export { MIN_AUDIT_RETENTION_DAYS };
 const BUDGET_HISTORY_DAYS = 90;
 
 export interface MaintenanceResult {

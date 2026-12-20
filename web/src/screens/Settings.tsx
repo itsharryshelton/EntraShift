@@ -49,17 +49,26 @@ import {
 } from '../lib/api';
 import { formatBytes } from '../lib/format';
 import { validateIntRange } from '../lib/validate';
+import { CONFIG_BOUNDS, type ConfigKey } from '@shared/contracts';
 
-/** Editable numeric fields and the bounds the Worker enforces. */
-export const FIELD_BOUNDS = {
-  perMailboxConcurrency: { min: 1, max: 10 },
-  perTenantConcurrency: { min: 1, max: 20 },
-  exchangeExportBatchSize: { min: 1, max: 20 },
-  itemMaxRetries: { min: 0, max: 20 },
-  onedriveUploadSessionThresholdBytes: { min: 1_048_576, max: 268_435_456 },
-  minPollIntervalSec: { min: 30, max: 3600 },
-  auditRetentionDays: { min: 1, max: 365 },
-} as const;
+/**
+ * Editable numeric fields and the bounds the Worker enforces — the same table the Worker
+ * validates PATCH /api/config against (shared/contracts.ts), so the two can't drift.
+ * `budgetSoftFraction` is not edited here.
+ */
+const EDITABLE = [
+  'perMailboxConcurrency',
+  'perTenantConcurrency',
+  'exchangeExportBatchSize',
+  'itemMaxRetries',
+  'onedriveUploadSessionThresholdBytes',
+  'minPollIntervalSec',
+  'auditRetentionDays',
+] as const satisfies readonly ConfigKey[];
+
+export const FIELD_BOUNDS = Object.fromEntries(
+  EDITABLE.map((k) => [k, { min: CONFIG_BOUNDS[k].min, max: CONFIG_BOUNDS[k].max }]),
+) as Record<(typeof EDITABLE)[number], { min: number; max: number }>;
 
 export type FieldKey = keyof typeof FIELD_BOUNDS;
 const FIELD_KEYS = Object.keys(FIELD_BOUNDS) as FieldKey[];
@@ -317,7 +326,7 @@ export function Settings() {
               numberField(
                 'auditRetentionDays',
                 'Audit retention (days)',
-                'Rolling window; export to CSV before pruning. Default 90.',
+                `Rolling window; export to CSV before pruning. Default 90, range ${FIELD_BOUNDS.auditRetentionDays.min}–${FIELD_BOUNDS.auditRetentionDays.max}.`,
               )}
           </div>
         )}

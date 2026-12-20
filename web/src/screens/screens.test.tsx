@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { validateConnectForm, ConsentChecklist, TenantConnections } from './TenantConnections';
-import { diffConfig, validateConfigForm, presentKeys } from './Settings';
+import { diffConfig, validateConfigForm, presentKeys, FIELD_BOUNDS } from './Settings';
 import { toAuditQuery } from './AuditLog';
 import { RETRYABLE, jobInView, MigrationMonitor } from './MigrationMonitor';
 import { Dashboard } from './Dashboard';
@@ -120,6 +120,12 @@ describe('Settings config diff', () => {
   it('validates against the Worker bounds', () => {
     const errors = validateConfigForm({ ...form, minPollIntervalSec: '10', exchangeExportBatchSize: '25', itemMaxRetries: '' });
     expect(Object.keys(errors).sort()).toEqual(['exchangeExportBatchSize', 'itemMaxRetries', 'minPollIntervalSec']);
+  });
+
+  it('holds audit retention to the Worker floor of 30 days (regression: the form allowed 1)', () => {
+    expect(validateConfigForm({ ...form, auditRetentionDays: '29' })).toHaveProperty('auditRetentionDays');
+    expect(validateConfigForm({ ...form, auditRetentionDays: '30' })).toEqual({});
+    expect(FIELD_BOUNDS.auditRetentionDays).toEqual({ min: 30, max: 365 });
   });
 
   it('never invents fields the server did not return', () => {

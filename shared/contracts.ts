@@ -143,6 +143,22 @@ export interface CreateJobsResponse {
   skipped: JobSkip[];
 }
 
+/** One CSV import row the Worker refused. */
+export interface CsvImportRejection {
+  /** 1-based line in the uploaded file where the row starts (line 1 is the header). */
+  line: number;
+  reason: string;
+  /** The row's original text (no line ending), clipped to 500 characters. */
+  raw: string;
+}
+
+/** POST /api/migration-users/import → 200. Valid rows are added even when others are rejected. */
+export interface CsvImportResponse {
+  /** Number of rows added to (or updated in) the migration queue. */
+  accepted: number;
+  rejected: CsvImportRejection[];
+}
+
 export interface JobItem {
   id: string;
   jobId: string;

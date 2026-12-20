@@ -33,6 +33,7 @@ import type {
   TenantRole,
   TenantConnectionTest,
   CreateJobsResponse,
+  CsvImportResponse,
   ThroughputSeries,
   ThroughputWindow,
   ApiErrorCode as SharedApiErrorCode,
@@ -447,10 +448,7 @@ export interface Paged<T> {
   items: T[];
   cursor: string | null;
 }
-export interface ImportResult {
-  accepted: number;
-  rejected: Array<{ line: number; reason: string; raw?: string }>;
-}
+export type ImportResult = CsvImportResponse;
 
 export const discovery = {
   users: (params: { search?: string; cursor?: string } = {}, signal?: AbortSignal) => {

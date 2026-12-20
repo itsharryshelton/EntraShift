@@ -78,8 +78,8 @@ const CSV_TEMPLATE =
   'userA@source.com,userA@dest.com,true,true,false\n' +
   'userB@source.com,,true,false,true';
 
-/** Upper bound for a pasted/uploaded CSV (the Worker parses it in one request). */
-const MAX_CSV_BYTES = 2 * 1024 * 1024;
+/** The Worker refuses CSV bodies over 1 MB (and more than 1000 rows). */
+const MAX_CSV_BYTES = 1024 * 1024;
 
 export function UserDiscovery() {
   const toast = useToast();
@@ -499,7 +499,7 @@ function CsvImportModal({
   const onFile = (file: File) => {
     setFileError(null);
     if (file.size > MAX_CSV_BYTES) {
-      setFileError(`The file is ${(file.size / 1024 / 1024).toFixed(1)} MB. Split it into files under 2 MB.`);
+      setFileError(`The file is ${(file.size / 1024 / 1024).toFixed(1)} MB. Split it into files under 1 MB.`);
       return;
     }
     const reader = new FileReader();
@@ -514,7 +514,7 @@ function CsvImportModal({
       return;
     }
     if (new Blob([csv]).size > MAX_CSV_BYTES) {
-      setFileError('The CSV is larger than 2 MB. Split it into smaller imports.');
+      setFileError('The CSV is larger than 1 MB. Split it into smaller imports.');
       return;
     }
     setSubmitting(true);
@@ -544,7 +544,7 @@ function CsvImportModal({
   const rejectCols: Column<ImportResult['rejected'][number]>[] = [
     { key: 'line', header: 'Line', width: '64px', sortValue: (r) => r.line, cell: (r) => <span className="tabular-nums">{r.line}</span> },
     { key: 'reason', header: 'Reason', cell: (r) => r.reason },
-    { key: 'raw', header: 'Row', mono: true, cell: (r) => r.raw ?? '—' },
+    { key: 'raw', header: 'Row', mono: true, cell: (r) => r.raw || '—' },
   ];
 
   return (

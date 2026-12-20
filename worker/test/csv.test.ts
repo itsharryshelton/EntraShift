@@ -83,6 +83,41 @@ describe('validateImportCsv', () => {
     expect(accepted.map((a) => a.sourceEmail)).toEqual(['ok1@source.com', 'ok2@source.com']);
     expect(rejected.map((r) => r.line)).toEqual([3, 5]);
   });
+
+  it('echoes each rejected row\'s original text', () => {
+    const csv = [HEADER, 'ok@source.com,ok@dest.com,true,true,false', '"bad, quoted",x@dest.com,true,false,false'].join('\r\n');
+    const { rejected } = validateImportCsv(csv);
+    expect(rejected).toEqual([
+      { line: 3, reason: expect.stringMatching(/Malformed SourceEmail/), raw: '"bad, quoted",x@dest.com,true,false,false' },
+    ]);
+  });
+
+  it('echoes the header when it is wrong', () => {
+    const { rejected } = validateImportCsv('Wrong,Header\nx,y');
+    expect(rejected).toEqual([{ line: 1, reason: expect.stringMatching(/Header must be/), raw: 'Wrong,Header' }]);
+  });
+
+  it('keeps physical line numbers across blank lines and quoted newlines (regression: they shifted)', () => {
+    const csv = [
+      HEADER,
+      '',
+      'multi@source.com,"x@dest.com',
+      'continued",true,false,false', // one record over lines 3-4: TargetEmail is malformed
+      '',
+      'bad,,true,true,false', // line 6
+    ].join('\n');
+    const { rejected } = validateImportCsv(csv);
+    expect(rejected.map((r) => r.line)).toEqual([3, 6]);
+    expect(rejected[0]!.raw).toBe('multi@source.com,"x@dest.com\ncontinued",true,false,false');
+    expect(rejected[1]!.raw).toBe('bad,,true,true,false');
+  });
+
+  it('clips a very long rejected row', () => {
+    const long = `${'x'.repeat(2000)},,true,true,false`;
+    const { rejected } = validateImportCsv([HEADER, long].join('\n'));
+    expect(rejected[0]!.raw).toHaveLength(501);
+    expect(rejected[0]!.raw.endsWith('…')).toBe(true);
+  });
 });
 
 describe('parseCsv / serializeCsv', () => {

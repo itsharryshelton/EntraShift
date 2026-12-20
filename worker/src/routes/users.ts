@@ -8,7 +8,7 @@
  */
 
 import { Hono } from 'hono';
-import type { MappingStatus } from '@shared/contracts';
+import type { CsvImportResponse, MappingStatus } from '@shared/contracts';
 import type { AppEnv } from '../env';
 import { err } from '../lib/errors';
 import { uuid } from '../lib/ids';
@@ -132,8 +132,8 @@ usersRouter.post('/import', async (c) => {
   );
   billUsage(c.executionCtx, c.env, { d1Writes: 1 });
 
-  // Shape matches api-spec: { accepted, rejected: [{ line, reason }] }.
-  return c.json({ accepted: accepted.length, rejected });
+  const body: CsvImportResponse = { accepted: accepted.length, rejected };
+  return c.json(body);
 });
 
 /** DELETE /api/migration-users/:id — remove from queue. */

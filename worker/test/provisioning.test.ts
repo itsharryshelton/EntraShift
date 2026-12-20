@@ -294,7 +294,9 @@ describe('/api/migration-users', () => {
     expect(res.status).toBe(200);
     const body = await json(res);
     expect(body.accepted).toBe(1);
-    expect(body.rejected).toEqual([{ line: 3, reason: expect.stringMatching(/Malformed SourceEmail/) }]);
+    expect(body.rejected).toEqual([
+      { line: 3, reason: expect.stringMatching(/Malformed SourceEmail/), raw: 'bad,,true,true,false' },
+    ]);
     expect(await auditActions(e)).toContain('csv_import');
   });
 

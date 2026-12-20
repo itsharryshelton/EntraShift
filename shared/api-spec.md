@@ -42,7 +42,7 @@ No unauthenticated route exists except the sign-in redirect and OIDC callback.
 | :--- | :--- | :--- |
 | GET | `/api/discovery/users?search=&cursor=` | Live source-tenant directory via Graph `User.Read.All` (Worker-side, paginated). |
 | POST | `/api/migration-users` | Add selected users. Body: `MigrationUser[]` (partial). |
-| POST | `/api/migration-users/import` | CSV upload. Returns line-level validation: `{ accepted, rejected: [{line, reason}] }`. |
+| POST | `/api/migration-users/import` | CSV upload: the raw CSV text is the body (`Content-Type: text/csv`, ≤ 1 MB, ≤ 1000 accepted rows). Header (case-insensitive, in this order): `SourceEmail,TargetEmail,MigrateExchange,MigrateOneDrive,AutoCreateTarget`. Returns `CsvImportResponse` `{ accepted, rejected: [{ line, reason, raw }] }`: `line` is the file line the row starts on, `raw` the row's original text (clipped to 500 chars). Valid rows are added even when others are rejected. |
 | GET | `/api/migration-users` | List the migration queue. |
 | DELETE | `/api/migration-users/:id` | Remove from queue. |
 

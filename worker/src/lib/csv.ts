@@ -12,16 +12,35 @@
  *  - unresolvable target addresses flagged (no TargetEmail AND AutoCreateTarget=false).
  */
 
+import type { CsvImportRejection } from '@shared/contracts';
+
 /* ------------------------------------------------------------------ *
  * Generic RFC-4180-ish parser / serialiser (used by exports too).
  * ------------------------------------------------------------------ */
 
+/** One parsed CSV record with where it came from in the file. */
+export interface CsvRecord {
+  cells: string[];
+  /** 1-based physical line the record starts on (blank lines and quoted newlines counted). */
+  line: number;
+  /** The record's original text, without its line ending. */
+  raw: string;
+}
+
 /** Parse CSV text into rows of string cells. Handles quoted fields, escaped quotes, CRLF. */
 export function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
+  return parseCsvRecords(text).map((r) => r.cells);
+}
+
+/** Like parseCsv, but keeps each record's starting line number and original text. */
+export function parseCsvRecords(text: string): CsvRecord[] {
+  const records: CsvRecord[] = [];
   let row: string[] = [];
   let field = '';
   let inQuotes = false;
+  let line = 1; // physical line of the cursor
+  let startLine = 1; // line the current record started on
+  let startIdx = 0; // index the current record started at
   // Strip a UTF-8 BOM if present.
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
 
@@ -36,6 +55,7 @@ export function parseCsv(text: string): string[][] {
           inQuotes = false;
         }
       } else {
+        if (c === '\n' || (c === '\r' && text[i + 1] !== '\n')) line++;
         field += c;
       }
     } else if (c === '"') {
@@ -44,11 +64,15 @@ export function parseCsv(text: string): string[][] {
       row.push(field);
       field = '';
     } else if (c === '\n' || c === '\r') {
+      const end = i;
       if (c === '\r' && text[i + 1] === '\n') i++;
       row.push(field);
-      rows.push(row);
+      records.push({ cells: row, line: startLine, raw: text.slice(startIdx, end) });
+      line++;
       row = [];
       field = '';
+      startLine = line;
+      startIdx = i + 1;
     } else {
       field += c;
     }
@@ -56,9 +80,9 @@ export function parseCsv(text: string): string[][] {
   // Final field/row if the file doesn't end with a newline.
   if (field.length > 0 || row.length > 0) {
     row.push(field);
-    rows.push(row);
+    records.push({ cells: row, line: startLine, raw: text.slice(startIdx) });
   }
-  return rows;
+  return records;
 }
 
 /** Leading characters a spreadsheet treats as the start of a formula (CSV/formula injection). */
@@ -96,7 +120,14 @@ export interface CsvImportRow {
 
 export interface CsvImportResult {
   accepted: CsvImportRow[];
-  rejected: Array<{ line: number; reason: string }>;
+  rejected: CsvImportRejection[];
+}
+
+/** Longest `raw` echoed back per rejected row (keeps the response bounded for junk input). */
+export const MAX_RAW_ECHO = 500;
+
+function clip(raw: string): string {
+  return raw.length > MAX_RAW_ECHO ? `${raw.slice(0, MAX_RAW_ECHO)}…` : raw;
 }
 
 const EXPECTED_HEADERS = ['SourceEmail', 'TargetEmail', 'MigrateExchange', 'MigrateOneDrive', 'AutoCreateTarget'];
@@ -116,26 +147,30 @@ function parseBool(raw: string): boolean | null {
  */
 export function validateImportCsv(text: string, opts: { existingSourceEmails?: string[] } = {}): CsvImportResult {
   const accepted: CsvImportRow[] = [];
-  const rejected: Array<{ line: number; reason: string }> = [];
+  const rejected: CsvImportRejection[] = [];
   const seen = new Set<string>((opts.existingSourceEmails ?? []).map((e) => e.toLowerCase()));
 
-  const rows = parseCsv(text).filter((r) => r.some((c) => c.trim() !== '')); // drop blank lines
-  if (rows.length === 0) return { accepted, rejected: [{ line: 1, reason: 'File is empty' }] };
+  const rows = parseCsvRecords(text).filter((r) => r.cells.some((c) => c.trim() !== '')); // drop blank lines
+  if (rows.length === 0) return { accepted, rejected: [{ line: 1, reason: 'File is empty', raw: '' }] };
 
   // Header check (case-insensitive, order-sensitive to keep the mapping unambiguous).
-  const header = rows[0]!.map((h) => h.trim());
+  const headerRow = rows[0]!;
+  const header = headerRow.cells.map((h) => h.trim());
   const headerOk =
     header.length >= EXPECTED_HEADERS.length &&
     EXPECTED_HEADERS.every((h, i) => header[i]?.toLowerCase() === h.toLowerCase());
   if (!headerOk) {
-    return { accepted, rejected: [{ line: 1, reason: `Header must be: ${EXPECTED_HEADERS.join(',')}` }] };
+    return {
+      accepted,
+      rejected: [{ line: headerRow.line, reason: `Header must be: ${EXPECTED_HEADERS.join(',')}`, raw: clip(headerRow.raw) }],
+    };
   }
 
   for (let i = 1; i < rows.length; i++) {
-    const line = i + 1; // 1-based file line (row 0 = header on line 1)
-    const cols = rows[i]!;
+    const { cells: cols, line, raw } = rows[i]!;
+    const reject = (reason: string) => rejected.push({ line, reason, raw: clip(raw) });
     if (cols.length < EXPECTED_HEADERS.length) {
-      rejected.push({ line, reason: `Expected ${EXPECTED_HEADERS.length} columns, got ${cols.length}` });
+      reject(`Expected ${EXPECTED_HEADERS.length} columns, got ${cols.length}`);
       continue;
     }
 
@@ -146,33 +181,33 @@ export function validateImportCsv(text: string, opts: { existingSourceEmails?: s
     const autoCreateTarget = parseBool(cols[4] ?? '');
 
     if (!sourceEmail) {
-      rejected.push({ line, reason: 'SourceEmail is required' });
+      reject('SourceEmail is required');
       continue;
     }
     if (!EMAIL_RE.test(sourceEmail)) {
-      rejected.push({ line, reason: `Malformed SourceEmail: ${sourceEmail}` });
+      reject(`Malformed SourceEmail: ${sourceEmail}`);
       continue;
     }
     if (migrateExchange === null || migrateOneDrive === null || autoCreateTarget === null) {
-      rejected.push({ line, reason: 'MigrateExchange/MigrateOneDrive/AutoCreateTarget must be true or false' });
+      reject('MigrateExchange/MigrateOneDrive/AutoCreateTarget must be true or false');
       continue;
     }
     if (targetEmailRaw && !EMAIL_RE.test(targetEmailRaw)) {
-      rejected.push({ line, reason: `Malformed TargetEmail: ${targetEmailRaw}` });
+      reject(`Malformed TargetEmail: ${targetEmailRaw}`);
       continue;
     }
     if (!migrateExchange && !migrateOneDrive) {
-      rejected.push({ line, reason: 'At least one workload (Exchange or OneDrive) must be selected' });
+      reject('At least one workload (Exchange or OneDrive) must be selected');
       continue;
     }
     // Unresolvable target: no explicit target AND not auto-creating one.
     if (!targetEmailRaw && !autoCreateTarget) {
-      rejected.push({ line, reason: 'Unresolvable target: provide TargetEmail or set AutoCreateTarget=true' });
+      reject('Unresolvable target: provide TargetEmail or set AutoCreateTarget=true');
       continue;
     }
     const key = sourceEmail.toLowerCase();
     if (seen.has(key)) {
-      rejected.push({ line, reason: `Duplicate SourceEmail: ${sourceEmail}` });
+      reject(`Duplicate SourceEmail: ${sourceEmail}`);
       continue;
     }
     seen.add(key);

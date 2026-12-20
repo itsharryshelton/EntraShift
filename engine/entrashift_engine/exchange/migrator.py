@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass, field
-from typing import Optional
 
 from ..contracts import ItemStatus, JobStatus, TenantRole
 from ..graph.client import GraphClient
@@ -52,14 +51,14 @@ class MailboxRef:
 @dataclass(slots=True)
 class _FolderEnum:
     folders: list[dict]
-    delta_link: Optional[str]
+    delta_link: str | None
 
 
 @dataclass(slots=True)
 class _ItemEnum:
     added_or_updated: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
-    delta_link: Optional[str] = None
+    delta_link: str | None = None
 
 
 class ExchangeMigrator:
@@ -212,8 +211,8 @@ class ExchangeMigrator:
             else f"/admin/exchange/mailboxes/{mailbox_id}/folders/delta"
         )
         folders: list[dict] = []
-        delta_link: Optional[str] = None
-        next_url: Optional[str] = start
+        delta_link: str | None = None
+        next_url: str | None = start
         while next_url:
             resp = await self._graph.request(
                 "GET", next_url, role=TenantRole.SOURCE, tenant_id=self._source_tenant_id
@@ -255,7 +254,7 @@ class ExchangeMigrator:
         src_folder_id: str,
         dst_mailbox_id: str,
         dst_folder_id: str,
-        folder_path: Optional[str],
+        folder_path: str | None,
         item_deltas: dict[str, str],
         *,
         is_delta: bool,
@@ -299,7 +298,7 @@ class ExchangeMigrator:
             else f"/admin/exchange/mailboxes/{mailbox_id}/folders/{folder_id}/items/delta"
         )
         out = _ItemEnum()
-        next_url: Optional[str] = start
+        next_url: str | None = start
         while next_url:
             resp = await self._graph.request(
                 "GET", next_url, role=TenantRole.SOURCE, tenant_id=self._source_tenant_id
@@ -320,7 +319,7 @@ class ExchangeMigrator:
         dst_mailbox_id: str,
         dst_folder_id: str,
         item_ids: list[str],
-        folder_path: Optional[str],
+        folder_path: str | None,
         *,
         mode: str,
     ) -> None:
@@ -354,7 +353,7 @@ class ExchangeMigrator:
         dst_mailbox_id: str,
         dst_folder_id: str,
         item: ExportedItem,
-        folder_path: Optional[str],
+        folder_path: str | None,
         *,
         mode: str,
     ) -> bool:
@@ -365,7 +364,7 @@ class ExchangeMigrator:
         """
         ctx = self._ctx
         attempts = 0
-        last_err: Optional[GraphError] = None
+        last_err: GraphError | None = None
         while attempts <= ctx.config.item_max_retries:
             try:
                 await self._importer.import_item(
@@ -402,7 +401,7 @@ class ExchangeMigrator:
         return False
 
 
-def _encode_deltas(item_deltas: dict[str, str]) -> Optional[str]:
+def _encode_deltas(item_deltas: dict[str, str]) -> str | None:
     """Pack the per-folder item delta links into a single opaque token string.
 
     The control plane stores this verbatim in ``jobs.delta_token``; the engine

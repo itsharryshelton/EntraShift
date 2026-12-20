@@ -69,7 +69,7 @@ class QueueConsumer:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def __aenter__(self) -> "QueueConsumer":
+    async def __aenter__(self) -> QueueConsumer:
         return self
 
     async def __aexit__(self, *exc: object) -> None:

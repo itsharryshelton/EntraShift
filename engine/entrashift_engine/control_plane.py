@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Optional
 
 import httpx
 
@@ -63,7 +62,7 @@ class ControlPlaneClient:
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(settings.http_timeout_sec)
         )
-        self._access_headers: Optional[dict[str, str]] = None
+        self._access_headers: dict[str, str] | None = None
         self._headers_lock = asyncio.Lock()
         # Client-side progress floor: job_id -> last monotonic write time.
         self._last_progress: dict[str, float] = {}
@@ -72,7 +71,7 @@ class ControlPlaneClient:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def __aenter__(self) -> "ControlPlaneClient":
+    async def __aenter__(self) -> ControlPlaneClient:
         return self
 
     async def __aexit__(self, *exc: object) -> None:
@@ -101,7 +100,7 @@ class ControlPlaneClient:
             return self._access_headers
 
     async def _request(
-        self, method: str, path: str, *, json_body: Optional[dict] = None
+        self, method: str, path: str, *, json_body: dict | None = None
     ) -> httpx.Response:
         headers = dict(await self._access())
         headers["Content-Type"] = "application/json"
@@ -128,7 +127,7 @@ class ControlPlaneClient:
         return cfg
 
     async def get_token(
-        self, role: TenantRole, scope: Optional[str] = None
+        self, role: TenantRole, scope: str | None = None
     ) -> VmTokenResponse:
         """POST /api/vm/token — short-lived Graph access token for a tenant.
 

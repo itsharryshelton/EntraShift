@@ -8,8 +8,6 @@ set the right terminal status without re-inspecting HTTP codes.
 
 from __future__ import annotations
 
-from typing import Optional
-
 from ..contracts import JobStatus
 
 
@@ -22,9 +20,9 @@ class GraphError(Exception):
         self,
         message: str,
         *,
-        status_code: Optional[int] = None,
-        graph_code: Optional[str] = None,
-        detail: Optional[str] = None,
+        status_code: int | None = None,
+        graph_code: str | None = None,
+        detail: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
@@ -64,10 +62,10 @@ class ThrottledError(GraphError):
         self,
         message: str,
         *,
-        retry_after: Optional[float] = None,
-        status_code: Optional[int] = None,
-        graph_code: Optional[str] = None,
-        detail: Optional[str] = None,
+        retry_after: float | None = None,
+        status_code: int | None = None,
+        graph_code: str | None = None,
+        detail: str | None = None,
     ) -> None:
         super().__init__(
             message, status_code=status_code, graph_code=graph_code, detail=detail
@@ -81,7 +79,7 @@ class ItemFailedError(GraphError):
 
 
 def classify_graph_error(
-    status_code: int, graph_code: Optional[str], message: str, detail: Optional[str]
+    status_code: int, graph_code: str | None, message: str, detail: str | None
 ) -> GraphError:
     """Map an HTTP status + Graph error code onto a typed error.
 

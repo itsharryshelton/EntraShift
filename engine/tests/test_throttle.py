@@ -6,12 +6,12 @@ from __future__ import annotations
 
 import httpx
 import pytest
-
 from entrashift_engine.contracts import TenantRole, VmTokenResponse
 from entrashift_engine.graph.client import (
     GraphClient,
     _parse_retry_after,
 )
+from entrashift_engine.graph.errors import ThrottledError
 from entrashift_engine.graph.throttle import ThrottleGovernor
 
 
@@ -118,7 +118,7 @@ async def test_backoff_grows_without_retry_after(monkeypatch: pytest.MonkeyPatch
         _fake_token, governor, max_retries=3, transport=httpx.MockTransport(handler)
     )
     try:
-        with pytest.raises(Exception):
+        with pytest.raises(ThrottledError):
             await client.request("GET", "/x", role=TenantRole.SOURCE)
         # Ceilings 2**0, 2**1, 2**2 = 1, 2, 4 -> strictly increasing.
         assert slept == sorted(slept)

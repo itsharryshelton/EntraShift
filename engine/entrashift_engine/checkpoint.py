@@ -29,7 +29,7 @@ breaches the D1 write budget.
 from __future__ import annotations
 
 import time
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -55,7 +55,7 @@ class Checkpoint(BaseModel):
         return self.model_dump()
 
     @classmethod
-    def empty(cls, workload: Workload, pass_: str) -> "Checkpoint":
+    def empty(cls, workload: Workload, pass_: str) -> Checkpoint:
         return cls(workload=workload, pass_=pass_)
 
 

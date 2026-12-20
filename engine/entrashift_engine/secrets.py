@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import os
 from abc import ABC, abstractmethod
-from typing import Optional
 
 # Canonical secret names (Key Vault secret names must match, dashes only).
 SECRET_ACCESS_CLIENT_ID = "cf-access-client-id"
@@ -78,7 +77,7 @@ class KeyVaultSecrets(SecretsProvider):
     def __init__(self, vault_url: str, cache_ttl_sec: int = 300) -> None:
         self._vault_url = vault_url
         self._cache_ttl_sec = cache_ttl_sec
-        self._client: Optional[object] = None
+        self._client: object | None = None
         self._cache: dict[str, tuple[float, str]] = {}
 
     def _ensure_client(self) -> object:
@@ -118,7 +117,7 @@ class KeyVaultSecrets(SecretsProvider):
 
 
 def build_secrets_provider(
-    provider: str, vault_url: Optional[str], cache_ttl_sec: int
+    provider: str, vault_url: str | None, cache_ttl_sec: int
 ) -> SecretsProvider:
     """Factory: ``'keyvault'`` -> Key Vault, anything else -> env fallback."""
     if provider == "keyvault":

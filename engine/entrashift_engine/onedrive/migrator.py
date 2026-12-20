@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Optional
 
 import httpx
 
@@ -52,7 +51,7 @@ _MAX_SEGMENT_LEN = 255
 @dataclass(slots=True)
 class _DriveEnum:
     items: list[dict] = field(default_factory=list)
-    delta_link: Optional[str] = None
+    delta_link: str | None = None
 
 
 class OneDriveMigrator:
@@ -137,7 +136,7 @@ class OneDriveMigrator:
             else f"/users/{src_drive['userRef']}/drive/root/delta"
         )
         out = _DriveEnum()
-        next_url: Optional[str] = start
+        next_url: str | None = start
         while next_url:
             resp = await self._graph.request(
                 "GET", next_url, role=TenantRole.SOURCE, tenant_id=self._source_tenant_id
@@ -221,7 +220,7 @@ class OneDriveMigrator:
     ) -> bool:
         ctx = self._ctx
         attempts = 0
-        last_err: Optional[Exception] = None
+        last_err: Exception | None = None
         while attempts <= ctx.config.item_max_retries:
             try:
                 await self._copy_file(f, src_drive, dst_drive, folder_map)

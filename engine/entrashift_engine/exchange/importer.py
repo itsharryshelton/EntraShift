@@ -19,7 +19,6 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
 
 from ..contracts import TenantRole
 from ..exchange.exporter import ExportedItem
@@ -38,7 +37,7 @@ class ImportedItem:
 
     source_item_id: str
     dest_item_id: str
-    change_key: Optional[str]
+    change_key: str | None
 
 
 class MailboxImporter:
@@ -47,9 +46,9 @@ class MailboxImporter:
     def __init__(self, graph: GraphClient, dest_tenant_id: str) -> None:
         self._graph = graph
         self._tenant_id = dest_tenant_id
-        self._import_url: Optional[str] = None
+        self._import_url: str | None = None
         self._import_url_expiry: float = 0.0
-        self._session_mailbox: Optional[str] = None
+        self._session_mailbox: str | None = None
 
     async def _ensure_session(self, mailbox_id: str) -> str:
         """Return a live import URL, (re)creating the session as needed."""
@@ -120,7 +119,7 @@ class MailboxImporter:
         )
 
 
-def _parse_expiry(value: Optional[str]) -> float:
+def _parse_expiry(value: str | None) -> float:
     if not value:
         # Unknown expiry — assume a short-lived session so we refresh promptly.
         return time.time() + 300

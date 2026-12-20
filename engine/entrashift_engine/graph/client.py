@@ -24,8 +24,9 @@ import asyncio
 import email.utils
 import random
 import time
-from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Awaitable, Callable, Optional
+from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 
@@ -46,7 +47,7 @@ TokenProvider = Callable[[TenantRole], Awaitable[VmTokenResponse]]
 
 
 class _CachedToken:
-    __slots__ = ("access_token", "tenant_id", "expires_epoch")
+    __slots__ = ("access_token", "expires_epoch", "tenant_id")
 
     def __init__(self, access_token: str, tenant_id: str, expires_epoch: float) -> None:
         self.access_token = access_token
@@ -63,7 +64,7 @@ def _parse_iso8601(value: str) -> float:
     return datetime.fromisoformat(v).timestamp()
 
 
-def _parse_retry_after(header: Optional[str]) -> Optional[float]:
+def _parse_retry_after(header: str | None) -> float | None:
     """Interpret a ``Retry-After`` header (delta-seconds or HTTP-date)."""
     if not header:
         return None
@@ -83,8 +84,8 @@ def _parse_retry_after(header: Optional[str]) -> Optional[float]:
     if parsed is None:
         return None
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return max(0.0, (parsed - datetime.now(timezone.utc)).total_seconds())
+        parsed = parsed.replace(tzinfo=UTC)
+    return max(0.0, (parsed - datetime.now(UTC)).total_seconds())
 
 
 class GraphClient:
@@ -126,7 +127,7 @@ class GraphClient:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def __aenter__(self) -> "GraphClient":
+    async def __aenter__(self) -> GraphClient:
         return self
 
     async def __aexit__(self, *exc: object) -> None:
@@ -178,12 +179,12 @@ class GraphClient:
         method: str,
         url: str,
         *,
-        role: Optional[TenantRole] = None,
-        tenant_id: Optional[str] = None,
+        role: TenantRole | None = None,
+        tenant_id: str | None = None,
         authenticated: bool = True,
         json_body: Any = None,
         content: bytes | None = None,
-        headers: Optional[dict[str, str]] = None,
+        headers: dict[str, str] | None = None,
         expected: tuple[int, ...] = (200, 201, 202, 204),
     ) -> httpx.Response:
         """Perform a Graph request with retries, Retry-After, and typed errors.
@@ -269,7 +270,7 @@ class GraphClient:
                 self.invalidate_token(role)
             raise err
 
-    async def _sleep_backoff(self, attempt: int, retry_after: Optional[float]) -> None:
+    async def _sleep_backoff(self, attempt: int, retry_after: float | None) -> None:
         """Sleep for Retry-After if present, else exponential backoff + jitter."""
         if retry_after is not None:
             # Retry-After is authoritative; add a little jitter to avoid a
@@ -283,20 +284,20 @@ class GraphClient:
     # --- convenience helpers ----------------------------------------------
 
     async def get_json(
-        self, path: str, *, role: TenantRole, tenant_id: Optional[str] = None
+        self, path: str, *, role: TenantRole, tenant_id: str | None = None
     ) -> dict[str, Any]:
         resp = await self.request("GET", path, role=role, tenant_id=tenant_id)
         return resp.json()
 
     async def paged(
-        self, path: str, *, role: TenantRole, tenant_id: Optional[str] = None
+        self, path: str, *, role: TenantRole, tenant_id: str | None = None
     ) -> AsyncIterator[list[dict[str, Any]]]:
         """Async-iterate an OData collection, following ``@odata.nextLink``.
 
         Yields each page's ``value`` list. The caller flattens. Handy for folder
         and delta enumeration.
         """
-        next_url: Optional[str] = path
+        next_url: str | None = path
         while next_url:
             resp = await self.request("GET", next_url, role=role, tenant_id=tenant_id)
             data = resp.json()
@@ -304,7 +305,7 @@ class GraphClient:
             next_url = data.get("@odata.nextLink")
 
 
-def _parse_graph_error(resp: httpx.Response) -> tuple[Optional[str], str]:
+def _parse_graph_error(resp: httpx.Response) -> tuple[str | None, str]:
     """Extract ``(code, message)`` from a Graph error body, defensively."""
     try:
         body = resp.json()

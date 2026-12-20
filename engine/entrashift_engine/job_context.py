@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Optional
 
 from .checkpoint import CheckpointStore
 from .config import Settings
@@ -75,9 +74,9 @@ class JobContext:
 
         # Cumulative counters (authoritative for progress + checkpoint).
         self.progress_current = store.checkpoint.progress_current
-        self.progress_total: Optional[int] = None
+        self.progress_total: int | None = None
         self.bytes_done = store.checkpoint.bytes_done
-        self.bytes_total: Optional[int] = None
+        self.bytes_total: int | None = None
         self.items_succeeded = 0
 
         self._item_buffer: list[ItemLogEntry] = []
@@ -119,8 +118,8 @@ class JobContext:
         self,
         status: JobStatus,
         *,
-        phase_text: Optional[str] = None,
-        delta_token: Optional[str] = None,
+        phase_text: str | None = None,
+        delta_token: str | None = None,
         force: bool = False,
     ) -> None:
         """Send a batched progress update (respecting the 30 s floor)."""
@@ -144,7 +143,7 @@ class JobContext:
         status: ItemStatus,
         error_class: str,
         error_detail: str,
-        folder_path: Optional[str] = None,
+        folder_path: str | None = None,
     ) -> None:
         """Buffer an item-level skip/fail record (SoW Phase 4 skip-and-log).
 
@@ -186,7 +185,7 @@ class JobContext:
     # --- periodic heartbeat ------------------------------------------------
 
     async def heartbeat(
-        self, status: JobStatus, *, phase_text: Optional[str] = None
+        self, status: JobStatus, *, phase_text: str | None = None
     ) -> None:
         """Periodic maintenance: persist checkpoint, flush items, report progress.
 

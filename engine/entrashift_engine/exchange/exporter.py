@@ -10,7 +10,6 @@ batch — the caller records it via skip-and-log.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from ..contracts import TenantRole
 from ..graph.client import GraphClient
@@ -27,7 +26,7 @@ class ExportedItem:
     """A successfully exported item's opaque stream."""
 
     item_id: str
-    change_key: Optional[str]
+    change_key: str | None
     data: str  # base64 opaque stream — treated as message content, never logged
 
 

@@ -1,0 +1,192 @@
+/*
+ * Reports screen (screen-scoped; tokens only).
+ *
+ * The screen root is its own size container, so the user list and report
+ * stack when the page (not the viewport) is narrow — e.g. with the sidebar
+ * expanded on a small laptop [MWG:size-aware-styling].
+ */
+.rp {
+  container: reports / inline-size;
+}
+
+/* ---- Tone helpers: icon colour from the text-safe state tokens ---- */
+.rp-tone--neutral {
+  --rp-tone: var(--color-text-muted);
+}
+.rp-tone--info {
+  --rp-tone: var(--color-primary-text);
+}
+.rp-tone--success {
+  --rp-tone: var(--color-success-text);
+}
+.rp-tone--warning {
+  --rp-tone: var(--color-warning-text);
+}
+.rp-tone--error {
+  --rp-tone: var(--color-error-text);
+}
+
+/* ---- Summary ---- */
+.rp-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-4) var(--space-6);
+  margin: 0;
+}
+.rp-stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+.rp-stat__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--color-text-secondary);
+}
+.rp-stat__label svg {
+  color: var(--rp-tone);
+}
+.rp-stat__value {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+}
+/* Only a non-zero failure count carries the state colour. */
+.rp-stat[data-tone='error'] .rp-stat__value > .tabular-nums {
+  color: var(--color-error-text);
+}
+.rp-stat__sub {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  color: var(--color-text-muted);
+}
+
+.rp-classes {
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+.rp-classes__title {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-2);
+}
+.rp-classes__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+}
+
+/* ---- Split: stacked by default, side by side when the page is wide ---- */
+.rp-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+@container reports (min-width: 760px) {
+  .rp-split {
+    grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+  }
+}
+
+.rp-pad {
+  padding: var(--space-4);
+}
+.rp-users__filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) 0;
+}
+.rp-users__search {
+  display: block;
+}
+.rp-users__filters .segmented {
+  align-self: flex-start;
+}
+
+.rp-user-list {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2);
+  max-block-size: 40vh;
+  overflow-y: auto;
+}
+@container reports (min-width: 760px) {
+  .rp-user-list {
+    max-block-size: 70vh;
+  }
+}
+.list-btn.rp-user {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+.rp-user__email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+}
+.rp-user__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+}
+.rp-user__status svg {
+  color: var(--rp-tone);
+  flex: none;
+}
+
+/* ---- Report panel ---- */
+.rp-target {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+.rp-totals {
+  padding: var(--space-4) var(--space-6);
+}
+.rp-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.rp-count svg {
+  color: var(--rp-tone);
+}
+.rp-note {
+  padding: var(--space-4) var(--space-6);
+}
+
+/* ---- Skeletons ---- */
+.rp-skeleton-row {
+  block-size: 40px;
+  margin-bottom: var(--space-2);
+}
+.rp-skeleton-stat {
+  block-size: 56px;
+}
+.rp-skeleton-title {
+  block-size: 24px;
+  inline-size: 240px;
+  margin-bottom: var(--space-4);
+}
+.rp-skeleton-block {
+  block-size: 120px;
+}

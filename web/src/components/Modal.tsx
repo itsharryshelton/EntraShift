@@ -365,6 +365,8 @@ export function ConfirmModal({
   }, [open]);
 
   const needsTyped = Boolean(typedConfirmation);
+  // GUIDs and other identifiers read best in mono; display names stay in the UI face.
+  const typedIsId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(typedConfirmation ?? '');
   const matches = !needsTyped || typed.trim() === typedConfirmation;
   const canConfirm = matches && !loading;
 
@@ -418,7 +420,7 @@ export function ConfirmModal({
           <Input
             label={
               <>
-                Type <code className="mono">{typedConfirmation}</code> to confirm
+                Type <code className={typedIsId ? 'mono' : undefined}>{typedConfirmation}</code> to confirm
               </>
             }
             value={typed}
@@ -426,7 +428,7 @@ export function ConfirmModal({
             onBlur={() => setTouched(true)}
             autoComplete="off"
             spellCheck={false}
-            className="input--mono"
+            className={typedIsId ? 'input--mono' : undefined}
             error={
               touched && typed.length > 0 && !matches
                 ? 'The text does not match. Check for typos.'

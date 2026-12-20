@@ -33,7 +33,7 @@ describe('SessionProvider', () => {
     expect(await screen.findByText('forbidden')).toBeInTheDocument();
   });
 
-  it('reports an unreachable control plane as an error, not as signed out', async () => {
+  it('reports an unreachable server as an error, not as signed out', async () => {
     vi.mocked(getMe).mockRejectedValue(new ApiError('network', 'down', 0));
     render(<SessionProvider><Probe /></SessionProvider>);
     expect(await screen.findByText('error')).toBeInTheDocument();

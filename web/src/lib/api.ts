@@ -150,7 +150,7 @@ export function describeError(e: unknown, fallback = 'Something went wrong.'): s
         ? `Too many requests. Try again in ${e.retryAfterSec}s.`
         : 'Too many requests. Wait a moment and try again.';
     case 'budget_exhausted':
-      return 'The daily Cloudflare free-tier cap has been reached, so writes are paused until the counters reset at 00:00 UTC.';
+      return 'Today\'s usage limit has been reached, so changes are paused until it resets at 00:00 UTC.';
     case 'unauthorized':
       return 'Your session has expired. Sign in again to continue.';
     case 'forbidden':
@@ -158,7 +158,7 @@ export function describeError(e: unknown, fallback = 'Something went wrong.'): s
     case 'csrf':
       return 'The request could not be verified. Reload the page and try again.';
     case 'network':
-      return 'Could not reach the control plane. Check your connection and try again.';
+      return 'Could not reach EntraShift. Check your connection and try again.';
     case 'token_invalid_client':
       return 'Entra ID rejected the tenant app credentials (wrong or expired client secret). Rotate the secret in Tenant Connections.';
     default:
@@ -272,7 +272,7 @@ async function send(path: string, opts: RequestOptions = {}): Promise<Response> 
     });
   } catch (e) {
     if (isAbortError(e)) throw e;
-    throw new ApiError('network', 'Could not reach the control plane.', 0);
+    throw new ApiError('network', 'Could not reach EntraShift.', 0);
   }
 
   if (res.ok) return res;

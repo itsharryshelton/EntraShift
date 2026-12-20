@@ -215,7 +215,7 @@ The complete set of screens the design system must cover:
 1. **Sign-in** — Entra ID SSO redirect page: centered logo, single `Sign in with Microsoft` button, security posture one-liner. No local credential fields, ever.
 2. **Dashboard** — connection status cards (§5.1), active migration count, throughput sparkline, recent errors summary, daily usage against the free-tier allowance (§5.3 budget meters; the per-service breakdown lives in Settings).
 3. **Tenant Connections** — source/destination setup, permission-consent checklist with per-scope pass/fail, connection test results.
-4. **User Discovery & Selection** — workload grid (§5.2), CSV import with line-level validation error table.
+4. **User Discovery** — workload grid (§5.2), CSV import with line-level validation error table.
 5. **Mapping & Provisioning** — source→target mapping table showing resolved target UPN (destination primary domain), auto-create toggles, temp-password CSV download modal (§7.4).
 6. **Migration Monitor** — a dense table with one row per job: user, workload, status, inline progress bar (§5.3) with size and percentage, phase, last update, and retry/delta/cancel actions; one grouped "Needs attention" panel (§7.3); throttle-state indicator (Amber when engine is backing off).
 7. **Migration Reports** — per-user drill-down: items succeeded/skipped/failed, error classes, data volume, duration; CSV export.

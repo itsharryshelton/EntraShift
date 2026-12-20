@@ -36,7 +36,7 @@ src/
     access.ts         Cf-Access-Jwt-Assertion validation for /api/vm/* (service tokens only)
   middleware/         session + CSRF/origin · Access token · rate limits · budget guard · security headers
   graph/client.ts     Worker-side Graph: client-credentials tokens, discovery, connection test,
-                      $batch provisioning, UPN resolution, OneDrive pre-provisioning
+                      $batch helper (used by provisioning), UPN resolution
   routes/             one module per api-spec section, wired in routes/index.ts
 migrations/           0001_init.sql (never edited) · 0002_indexes.sql (query-efficiency indexes) ·
                       0003_throughput.sql (hourly throughput rollup for the Dashboard)
@@ -212,8 +212,9 @@ write per accepted engine write (metered by the budget governor).
 - The Web UI build (`../web/dist`) is served via the `ASSETS` binding with SPA fallback; build the
   UI before deploying.
 - `itemsSucceeded` in reports is derived (`progressCurrent − skipped − failed`, floored at 0).
-- OneDrive pre-provisioning uses a drive-root touch as a best-effort trigger; guaranteed
-  pre-provisioning via the SharePoint Admin API is documented for the deployment guide.
+- OneDrive pre-provisioning (in `routes/provision.ts`) uses a batched drive-root touch as a
+  best-effort trigger; guaranteed pre-provisioning via the SharePoint Admin API is documented
+  for the deployment guide.
 - Provisioning uses Graph `$batch` (20 requests per call): for 100 users that is ~15 Graph
   subrequests instead of ~300, which keeps the call within the free-tier 50-subrequest limit.
 - A job can only be re-created, retried or delta'd through conditional state transitions; a

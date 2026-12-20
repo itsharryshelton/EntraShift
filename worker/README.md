@@ -96,6 +96,31 @@ Worker matches them exactly so the VM engine and Web UI interoperate.
    `web/public/_headers`, which Vite copies into `web/dist` (wrangler reads it as header rules; it
    is not served as a file). See "Security headers".
 
+## Local development
+
+Run everything from `worker/` (that is where `wrangler.jsonc` lives; `wrangler dev` from the repo
+root fails with "Missing entry-point").
+
+```powershell
+cd worker
+npm ci
+Copy-Item .dev.vars.example .dev.vars        # then edit it:
+#   MASTER_ENCRYPTION_KEY = node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+#   DEV_AUTH_BYPASS="true"  (uncomment) to sign in as dev@localhost without Entra SSO
+npx wrangler d1 migrations apply entrashift --local
+npm --prefix ../web ci; npm --prefix ../web run build   # the Worker serves ../web/dist
+npx wrangler dev                              # http://localhost:8787
+```
+
+For UI work with hot reload, keep `wrangler dev` running and also run `npm run dev` in `web/`
+(http://localhost:5173). Vite proxies `/api` and `/auth` to the Worker and rewrites `Origin` so
+the Worker's CSRF origin check passes.
+
+Without real tenant app registrations, anything that calls Microsoft Graph (tenant test,
+discovery, provisioning) fails; the rest of the UI works against the local D1. The daily cron
+doesn't fire under `wrangler dev` (and `/__scheduled` is caught by the SPA fallback); its
+behaviour is covered by `test/governance.test.ts`.
+
 ## Develop / test / deploy
 
 ```sh

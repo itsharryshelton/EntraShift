@@ -27,3 +27,9 @@ CF_ACCESS_TEAM_DOMAIN="https://REPLACE.cloudflareaccess.com"
 CF_ACCESS_AUD="REPLACE_WITH_ACCESS_APP_AUD_TAG"
 # Optional: comma-separated Access service-token Client IDs allowed on /api/vm/*.
 CF_ACCESS_SERVICE_TOKEN_IDS=""
+
+# --- DEV ONLY ---------------------------------------------------------------------
+# Sign in on localhost without Entra SSO: /auth/login mints a local session for
+# dev@localhost. Only honoured for localhost requests (src/auth/devbypass.ts). Never set
+# this in wrangler.jsonc or as a Worker Secret.
+# DEV_AUTH_BYPASS="true"

@@ -69,7 +69,7 @@ this repository.
 
 Each app has its own README with setup and run instructions:
 
-- [`worker/README.md`](./worker/README.md) — deploy the control plane, bind D1/Queues, set secrets
+- [`worker/README.md`](./worker/README.md) — **local development** (run `wrangler dev` from `worker/`), deploy the control plane, bind D1/Queues, set secrets
 - [`web/README.md`](./web/README.md) — build the UI
 - [`engine/README.md`](./engine/README.md) — run the migration engine on the Azure VM
 - [`docs/deployment.md`](./docs/deployment.md) — end-to-end deployment, the security review gate,

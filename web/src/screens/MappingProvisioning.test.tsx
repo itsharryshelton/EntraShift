@@ -1,0 +1,145 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MappingProvisioning, pendingAutoCreate, readyToRun } from './MappingProvisioning';
+import { ApiError, jobs, migrationUsers, provisioning } from '../lib/api';
+import { saveBlob } from '../lib/download';
+import { renderScreen } from '../test/utils';
+import type { Job, MigrationUser } from '@shared/contracts';
+
+vi.mock('../lib/api', async (orig) => ({
+  ...(await orig<typeof import('../lib/api')>()),
+  migrationUsers: { list: vi.fn(), add: vi.fn(), importCsv: vi.fn(), remove: vi.fn(), updateMapping: vi.fn() },
+  jobs: { list: vi.fn(), create: vi.fn(), get: vi.fn(), cancel: vi.fn(), retry: vi.fn(), delta: vi.fn() },
+  provisioning: { provision: vi.fn(), downloadPasswords: vi.fn() },
+}));
+vi.mock('../lib/download', async (orig) => ({
+  ...(await orig<typeof import('../lib/download')>()),
+  saveBlob: vi.fn(),
+}));
+
+function mu(p: Partial<MigrationUser> & { id: string }): MigrationUser {
+  return {
+    sourceEmail: `${p.id}@src.test`,
+    targetEmail: null,
+    targetUpn: null,
+    migrateExchange: true,
+    migrateOneDrive: false,
+    autoCreateTarget: false,
+    includeArchive: false,
+    mappingStatus: 'unmapped',
+    createdAt: '2026-12-01T00:00:00Z',
+    ...p,
+  };
+}
+
+const MAPPED = mu({ id: 'mapped', mappingStatus: 'mapped', targetUpn: 'm@dst.test' });
+const HAS_JOB = mu({ id: 'hasjob', mappingStatus: 'mapped', targetUpn: 'h@dst.test' });
+const NO_WORKLOAD = mu({ id: 'none', mappingStatus: 'mapped', targetUpn: 'n@dst.test', migrateExchange: false });
+const UNMAPPED = mu({ id: 'unmapped' });
+const JOB = { id: 'j1', migrationUserId: 'hasjob', status: 'completed' } as Job;
+
+beforeEach(() => {
+  vi.mocked(migrationUsers.list).mockResolvedValue([MAPPED, HAS_JOB, NO_WORKLOAD, UNMAPPED]);
+  vi.mocked(jobs.list).mockResolvedValue([JOB]);
+});
+
+describe('readyToRun / pendingAutoCreate', () => {
+  it('excludes unmapped users, users without a workload, and users that already have jobs', () => {
+    expect(readyToRun([MAPPED, HAS_JOB, NO_WORKLOAD, UNMAPPED], [JOB]).map((u) => u.id)).toEqual(['mapped']);
+  });
+  it('provisions by mapping status (auto-create set in the UI counts)', () => {
+    const a = mu({ id: 'a', mappingStatus: 'auto_create', targetEmail: 'a@dst.test' });
+    const p = mu({ id: 'p', mappingStatus: 'provisioned', autoCreateTarget: true });
+    expect(pendingAutoCreate([a, p, UNMAPPED]).map((u) => u.id)).toEqual(['a']);
+  });
+});
+
+describe('MappingProvisioning', () => {
+  it('lets the Worker resolve the target: "Map to existing user" sends targetUpn null', async () => {
+    const user = userEvent.setup();
+    vi.mocked(migrationUsers.updateMapping).mockResolvedValue({ ...UNMAPPED, mappingStatus: 'mapped', targetUpn: 'jane@dst.test' });
+    renderScreen(<MappingProvisioning />);
+    await user.click(await screen.findByRole('button', { name: 'Map unmapped@src.test' }));
+
+    const input = screen.getByLabelText(/Target email \/ UPN/);
+    await user.type(input, 'not-an-email');
+    await user.click(screen.getByRole('button', { name: 'Map to existing user' }));
+    expect(await screen.findByText(/Enter the destination address/)).toBeInTheDocument();
+    expect(migrationUsers.updateMapping).not.toHaveBeenCalled();
+
+    await user.clear(input);
+    await user.type(input, 'jane@dst.test{Enter}');
+    await waitFor(() =>
+      expect(migrationUsers.updateMapping).toHaveBeenCalledWith('unmapped', {
+        targetEmail: 'jane@dst.test',
+        targetUpn: null,
+        mappingStatus: 'mapped',
+      }),
+    );
+  });
+
+  it('asks for the UPN before turning on auto-create for a user with no target', async () => {
+    const user = userEvent.setup();
+    renderScreen(<MappingProvisioning />);
+    await user.click(await screen.findByLabelText('Auto-create unmapped@src.test in the destination tenant'));
+    expect(screen.getByRole('dialog', { name: 'Auto-create in destination' })).toBeInTheDocument();
+    expect(migrationUsers.updateMapping).not.toHaveBeenCalled();
+  });
+
+  it('confirms before starting and only queues users without jobs', async () => {
+    const user = userEvent.setup();
+    vi.mocked(jobs.create).mockResolvedValue([{ id: 'new' } as Job]);
+    renderScreen(<MappingProvisioning />);
+    await user.click(await screen.findByRole('button', { name: 'Start migration (1)' }));
+    expect(jobs.create).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Queue 1 job' }));
+    await waitFor(() => expect(jobs.create).toHaveBeenCalledWith(['mapped']));
+  });
+
+  it('downloads temp credentials only after acknowledgement, as a Blob', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem('entrashift.credentialsPending', '1');
+    const blob = new Blob(['TargetUpn,TemporaryPassword\n']);
+    vi.mocked(provisioning.downloadPasswords).mockResolvedValue(blob);
+    renderScreen(<MappingProvisioning />);
+
+    await user.click(await screen.findByRole('button', { name: 'Download CSV' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Download temporary credentials' });
+    const download = dialog.querySelector('button[type="submit"]') as HTMLButtonElement;
+    expect(download).toBeDisabled();
+
+    await user.click(screen.getByRole('checkbox', { name: /contains credentials/ }));
+    expect(download).toBeEnabled();
+    await user.click(download);
+
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(blob, expect.stringMatching(/\.csv$/)));
+    expect(provisioning.downloadPasswords).toHaveBeenCalledWith(true);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(sessionStorage.getItem('entrashift.credentialsPending')).toBeNull();
+  });
+
+  it('resets the acknowledgement when the dialog is cancelled', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem('entrashift.credentialsPending', '1');
+    renderScreen(<MappingProvisioning />);
+    await user.click(await screen.findByRole('button', { name: 'Download CSV' }));
+    await user.click(screen.getByRole('checkbox', { name: /contains credentials/ }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Download CSV' }));
+    expect(screen.getByRole('checkbox', { name: /contains credentials/ })).not.toBeChecked();
+  });
+
+  it('clears the pending flag when the Worker says nothing is pending', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem('entrashift.credentialsPending', '1');
+    vi.mocked(provisioning.downloadPasswords).mockRejectedValue(new ApiError('not_found', 'none', 404));
+    renderScreen(<MappingProvisioning />);
+    await user.click(await screen.findByRole('button', { name: 'Download CSV' }));
+    await user.click(screen.getByRole('checkbox', { name: /contains credentials/ }));
+    await user.click(screen.getByRole('alertdialog').querySelector('button[type="submit"]')!);
+    expect(await screen.findByText(/No temporary passwords are pending/)).toBeInTheDocument();
+    expect(saveBlob).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem('entrashift.credentialsPending')).toBeNull();
+  });
+});

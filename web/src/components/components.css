@@ -536,38 +536,89 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
 }
 
 /* ==================================================================== *
- * ProgressBar (§5.3) — 6px track, Indigo→Cyan gradient fill, phase text.
+ * ProgressBar (§5.3) — native <progress>, fully restyled. 6px track; fill
+ * colour by tone. Keep the -webkit- and -moz- pseudo-element rules separate
+ * (a grouped selector would be dropped) and style each exactly once; state
+ * differences go through custom properties on the element.
  * ==================================================================== */
 .progress {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-inline-size: 0;
 }
-.progress__track {
-  position: relative;
-  height: 6px;
-  width: 100%;
+.progress__bar {
+  --progress-bar-radius: var(--radius-pill);
+  --progress-bar-fill: var(--progress-fill);
+  --progress-bar-indeterminate-size: 30%;
+  --progress-bar-indeterminate-duration: 1.5s;
+  appearance: none;
+  display: block;
+  inline-size: 100%;
+  block-size: 6px;
+  border: 0 solid;
+  border-radius: var(--progress-bar-radius);
   background: var(--progress-track);
-  border-radius: var(--radius-pill);
-  overflow: hidden;
+  color: inherit;
+  overflow: clip;
+  /* Lets the indeterminate fill position itself in track units (cqi). */
+  container-type: inline-size;
 }
-.progress__fill {
-  height: 100%;
-  background: var(--progress-fill);
-  border-radius: var(--radius-pill);
-  transition: width var(--motion-base) var(--ease);
+/* Tone → fill. `active` keeps the Indigo→Cyan gradient (data in motion). */
+.progress--idle .progress__bar {
+  --progress-bar-fill: transparent;
 }
-/* Indeterminate (total unknown) — animated sweep, static under reduced motion. */
-.progress__fill--indeterminate {
-  width: 35% !important;
-  animation: progress-sweep 1.4s var(--ease) infinite;
+.progress--success .progress__bar {
+  --progress-bar-fill: var(--color-success);
 }
-@keyframes progress-sweep {
-  0% {
-    transform: translateX(-120%);
+.progress--warning .progress__bar {
+  --progress-bar-fill: var(--color-warning);
+}
+.progress--error .progress__bar {
+  --progress-bar-fill: var(--color-error);
+}
+.progress--neutral .progress__bar {
+  --progress-bar-fill: var(--color-text-muted);
+}
+.progress__bar:indeterminate {
+  --progress-bar-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-duration)
+    infinite linear;
+}
+.progress__bar:dir(rtl):indeterminate {
+  --progress-bar-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-duration)
+    infinite linear reverse;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Slow the sweep instead of stopping it (a stopped fill would read as empty or full). */
+  .progress__bar {
+    --progress-bar-indeterminate-duration: 10s;
   }
-  100% {
-    transform: translateX(320%);
+}
+.progress__bar::-webkit-progress-bar {
+  background: transparent;
+}
+.progress__bar::-webkit-progress-value {
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size var(--motion-base) var(--ease);
+  animation: var(--progress-bar-animation, none);
+}
+.progress__bar::-moz-progress-bar {
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  animation: var(--progress-bar-animation, none);
+}
+@keyframes progress-bar-indeterminate {
+  from,
+  to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto; /* physical left in RTL too (Chromium) */
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
   }
 }
 .progress__meta {
@@ -576,25 +627,64 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   gap: var(--space-3);
   font-size: var(--fs-xs);
   color: var(--color-text-secondary);
+  min-inline-size: 0;
 }
 .progress__phase {
   font-weight: var(--fw-medium);
   color: var(--color-text-primary);
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-[data-reduced-motion='true'] .progress__fill--indeterminate,
-[data-reduced-motion='true'] .progress__fill {
-  animation: none;
-  transition: none;
+
+/* ==================================================================== *
+ * Meter (budget / quota gauge) — state colours from the warning level,
+ * always with a text note + icon.
+ * ==================================================================== */
+.meter {
+  --meter-fill: var(--color-primary-text);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
-@media (prefers-reduced-motion: reduce) {
-  .progress__fill--indeterminate {
-    animation: none;
-    width: 100% !important;
-    opacity: 0.6;
-  }
-  .progress__fill {
-    transition: none;
-  }
+.meter--warning {
+  --meter-fill: var(--color-warning-text);
+}
+.meter--danger {
+  --meter-fill: var(--color-error-text);
+}
+.meter__head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--fs-sm);
+}
+.meter__value {
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+}
+.meter__track {
+  block-size: 6px;
+  background: var(--progress-track);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.meter__fill {
+  block-size: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--meter-fill);
+}
+.meter__note {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  font-size: var(--fs-xs);
+  color: var(--meter-fill);
+}
+.meter__note svg {
+  flex: none;
+  margin-top: 1px;
 }
 
 /* ==================================================================== *

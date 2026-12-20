@@ -373,41 +373,7 @@
   width: 96px;
 }
 
-/* Budget meter (free-tier indicator) */
-.meter {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.meter__head {
-  display: flex;
-  justify-content: space-between;
-  font-size: var(--fs-sm);
-}
-.meter__track {
-  height: 6px;
-  background: var(--color-border);
-  border-radius: var(--radius-pill);
-  overflow: hidden;
-}
-.meter__fill {
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--color-primary);
-}
-.meter__fill--warn {
-  background: var(--color-warning);
-}
-.meter__fill--danger {
-  background: var(--color-error);
-}
-.meter__note {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--fs-xs);
-  color: var(--color-warning-text);
-}
+/* Budget meter: see .meter in components/components.css. */
 
 /* Auth / sign-in screen */
 .signin {

@@ -32,6 +32,7 @@ import {
   StatusBadge,
   statusRemediation,
   ProgressBar,
+  progressToneFor,
   Banner,
   ConfirmModal,
   WorkloadPill,
@@ -485,7 +486,7 @@ function JobRow({
                 a stored token means a full pass completed and an incremental
                 delta pass can resume from it. */}
             {job.deltaToken && (
-              <Badge variant="indigo-solid" icon={GitCompareArrows}>
+              <Badge variant="neutral" icon={GitCompareArrows}>
                 Delta ready
               </Badge>
             )}
@@ -495,6 +496,7 @@ function JobRow({
 
         <ProgressBar
           percent={pct}
+          tone={progressToneFor(job.status)}
           total={job.progressTotal}
           current={job.progressCurrent}
           phaseText={job.phaseText ?? statusPhase(job.status)}

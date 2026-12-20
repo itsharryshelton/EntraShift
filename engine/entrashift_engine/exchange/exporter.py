@@ -10,7 +10,6 @@ batch — the caller records it via skip-and-log.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from ..contracts import TenantRole
 from ..graph.client import GraphClient
@@ -27,7 +26,7 @@ class ExportedItem:
     """A successfully exported item's opaque stream."""
 
     item_id: str
-    change_key: Optional[str]
+    change_key: str | None
     data: str  # base64 opaque stream — treated as message content, never logged
 
 
@@ -76,22 +75,27 @@ class MailboxExporter:
 
         exported: list[ExportedItem] = []
         errors: list[ExportItemError] = []
+        seen: set[str] = set()
         for entry in body.get("value", []):
-            err = entry.get("Error") or entry.get("error")
+            item_id = entry.get("itemId") or entry.get("ItemId") or "<unknown>"
+            seen.add(item_id)
+            err = entry.get("error") or entry.get("Error")
             if err:
+                if not isinstance(err, dict):
+                    err = {"message": str(err)}
                 errors.append(
                     ExportItemError(
-                        item_id=entry.get("itemId", "<unknown>"),
-                        code=err.get("code", "ExportItemError"),
-                        message=err.get("message", ""),
+                        item_id=item_id,
+                        code=str(err.get("code") or "ExportItemError"),
+                        message=str(err.get("message") or ""),
                     )
                 )
                 continue
-            data = entry.get("data")
-            if not data:
+            data = entry.get("data") or entry.get("Data")
+            if not data or item_id == "<unknown>":
                 errors.append(
                     ExportItemError(
-                        item_id=entry.get("itemId", "<unknown>"),
+                        item_id=item_id,
                         code="EmptyExportStream",
                         message="export returned no data stream",
                     )
@@ -99,9 +103,18 @@ class MailboxExporter:
                 continue
             exported.append(
                 ExportedItem(
-                    item_id=entry["itemId"],
-                    change_key=entry.get("changeKey"),
+                    item_id=item_id,
+                    change_key=entry.get("changeKey") or entry.get("ChangeKey"),
                     data=data,
+                )
+            )
+        # An item the response silently left out must not be counted as done.
+        for missing in [i for i in item_ids if i not in seen]:
+            errors.append(
+                ExportItemError(
+                    item_id=missing,
+                    code="ExportItemMissing",
+                    message="exportItems response did not include this item",
                 )
             )
 
@@ -118,6 +131,7 @@ class MailboxExporter:
 
 
 def chunk_item_ids(item_ids: list[str], size: int = MAX_EXPORT_BATCH) -> list[list[str]]:
-    """Split item ids into export-sized chunks (never larger than the Graph cap)."""
-    size = min(size, MAX_EXPORT_BATCH)
+    """Split item ids into export-sized chunks (never larger than the Graph cap,
+    never smaller than 1 whatever the configured batch size says)."""
+    size = max(1, min(size, MAX_EXPORT_BATCH))
     return [item_ids[i : i + size] for i in range(0, len(item_ids), size)]

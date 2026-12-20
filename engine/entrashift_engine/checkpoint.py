@@ -5,22 +5,32 @@ column stores an engine-defined JSON blob that lets a migration resume from the
 last successful cursor after a reboot or crash. The control plane treats this
 blob as opaque; only the engine interprets it.
 
-``Checkpoint.cursor`` is a free-form dict whose shape is owned by each migrator:
+``Checkpoint.cursor`` is a free-form dict whose shape is owned by each migrator.
+Every cursor carries ``run_id`` (see ``ensure_run_id``), which scopes the local
+item ledger (``ledger.py``): the ledger, not the checkpoint, records which
+source items already exist in the destination and under which id, so the
+checkpoint stays small however large the mailbox or drive is.
 
     Exchange (exchange/migrator.py):
         {
-          "folders_done":  ["<folderId>", ...],       # fully migrated folders
+          "run_id":        "<hex>",
           "folder_map":    {"<srcFolderId>": "<dstFolderId>"},
-          "item_deltas":   {"<srcFolderId>": "<deltaLink>"},  # for delta passes
-          "current_folder": "<folderId>" | null
+          "folders_done":  ["<srcFolderId>", ...],     # finished in this pass
+          "item_deltas":   {"<srcFolderId>": "<deltaLink>"},  # next pass baseline
+          "current":       {"mailbox": "<id>", "folder": "<srcFolderId>",
+                            "page_url": "<delta page URL>",
+                            "page_done": ["<srcItemId>", ...]} | absent
         }
 
     OneDrive (onedrive/migrator.py):
         {
-          "delta_link":    "<opaque delta URL>" | null,  # for incremental passes
-          "folder_map":    {"<srcItemId>": "<dstItemId>"},
-          "items_done":    ["<srcItemId>", ...]
+          "run_id":        "<hex>",
+          "page_url":      "<delta page URL being processed>" | absent,
+          "delta_link":    "<opaque delta URL>" | absent   # next pass baseline
         }
+
+    Older OneDrive cursors (``folder_map`` / ``items_done``) are migrated into
+    the ledger on first resume.
 
 The store rate-limits checkpoint writes to the configured interval so it never
 breaches the D1 write budget.
@@ -29,7 +39,8 @@ breaches the D1 write budget.
 from __future__ import annotations
 
 import time
-from typing import Any, Optional
+import uuid
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -52,10 +63,11 @@ class Checkpoint(BaseModel):
     bytes_done: int = 0
 
     def to_json(self) -> dict[str, Any]:
-        return self.model_dump()
+        """JSON-safe deep copy (later cursor mutations do not leak into it)."""
+        return self.model_dump(mode="json")
 
     @classmethod
-    def empty(cls, workload: Workload, pass_: str) -> "Checkpoint":
+    def empty(cls, workload: Workload, pass_: str) -> Checkpoint:
         return cls(workload=workload, pass_=pass_)
 
 
@@ -108,30 +120,63 @@ class CheckpointStore:
         self._job_id = job_id
         self.checkpoint = checkpoint
         self._interval = interval_sec
-        self._last_flush = 0.0
+        self._last_flush: float | None = None
+        self._last_payload: dict[str, Any] | None = None
 
     def update(self, *, progress_current: int, bytes_done: int) -> None:
         """Record the latest cumulative counters onto the checkpoint."""
         self.checkpoint.progress_current = progress_current
         self.checkpoint.bytes_done = bytes_done
 
+    def due(self) -> bool:
+        """True when the interval has elapsed since the last write (or none yet)."""
+        if self._last_flush is None:
+            return True
+        return (time.monotonic() - self._last_flush) >= self._interval
+
     async def maybe_flush(self) -> bool:
         """Flush if the interval has elapsed. Returns True if it wrote."""
-        now = time.monotonic()
-        if (now - self._last_flush) < self._interval:
+        if not self.due():
             return False
         await self.flush()
         return True
 
-    async def flush(self) -> None:
-        """Persist the current checkpoint unconditionally."""
+    async def flush(self, *, force: bool = False) -> bool:
+        """Persist the current checkpoint. Returns True if a write was sent.
+
+        An unchanged checkpoint is not re-sent (it would only spend a D1 write)
+        unless ``force``; the interval timer restarts either way.
+        """
+        payload = self.checkpoint.to_json()
+        if not force and payload == self._last_payload:
+            self._last_flush = time.monotonic()
+            return False
         update = CheckpointUpdate(
-            checkpoint=self.checkpoint.to_json(),
+            checkpoint=payload,
             progress_current=self.checkpoint.progress_current,
             bytes_done=self.checkpoint.bytes_done,
         )
         await self._cp.checkpoint(self._job_id, update)
         self._last_flush = time.monotonic()
+        self._last_payload = payload
+        return True
+
+
+def ensure_run_id(checkpoint: Checkpoint) -> tuple[str, bool]:
+    """Return the checkpoint's run id, minting one for a fresh checkpoint.
+
+    The run id scopes the local item ledger (see ``ledger.py``). It lives in
+    the checkpoint, so it survives a reboot and is kept by delta passes, but a
+    re-issued full job (whose checkpoint the control plane wipes) gets a new
+    one. Returns ``(run_id, created)``; when ``created`` the caller should
+    flush the checkpoint promptly so a crash cannot orphan the new scope.
+    """
+    run_id = checkpoint.cursor.get("run_id")
+    if isinstance(run_id, str) and run_id:
+        return run_id, False
+    run_id = uuid.uuid4().hex
+    checkpoint.cursor["run_id"] = run_id
+    return run_id, True
 
 
 async def resume_job(control_plane: Any, job_id: str, pass_: str) -> tuple[Job, Checkpoint]:

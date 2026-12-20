@@ -57,14 +57,84 @@ Read the authoritative contracts before changing anything here:
 ## Graph specifics
 
 - **Exchange (EWS is forbidden).** `exportItems` (max **20 items/call**) +
-  `createImportSession` upload; folder/item **delta** for incremental passes;
-  primary + archive + shared mailboxes.
-- **OneDrive.** `/drive/root/delta` enumeration; upload sessions for files
-  > 4 MB (320 KiB-aligned chunks); invalid-char / path-length remediation logged
-  per item; latest version only (no version history).
-- **Throttling.** `Retry-After` is honoured on **every** 429/503; exponential
-  backoff + full jitter otherwise; per-tenant + per-mailbox concurrency caps; an
-  adaptive governor self-reduces concurrency before sustained throttling.
+  `createImportSession` upload; primary + archive mailboxes. Every pass lists
+  all folders and runs `items/delta` per folder, so a delta pass picks up new
+  mail in any folder. Destination folders are found or created under their
+  mapped parent (well-known folders are reused). Delta changes import with
+  `Mode=update` against the **destination** item id from the ledger.
+- **OneDrive.** `/drives/{id}/root/delta` enumeration. Files are downloaded
+  through the authenticated `/content` endpoint and **streamed** into upload
+  sessions in 320 KiB-aligned chunks (default 10 MiB); a failed chunk resumes
+  from `nextExpectedRanges`. Small files use a simple PUT. Names are
+  remediated (invalid characters, reserved names, `_vti_`, path length) and
+  logged per item; latest version only (no version history).
+- **Throttling.** `Retry-After` is honoured on **every** 429/503 and never
+  shortened (a wait longer than `graph_max_retry_after_sec` hands the job back
+  to the queue as `backing_off`); 500/502/504 and network errors retry with
+  exponential backoff + full jitter; a 401 refreshes the token once.
+  Per-tenant + per-mailbox concurrency caps; an adaptive governor
+  reduces concurrency and paces requests while a tenant is being throttled.
+
+## Resume, re-runs and the item ledger
+
+- **Checkpoint (D1, `jobs.checkpoint`)** — small cursor per job: delta page
+  URL, folder map, finished folders, delta links. Written at most every
+  `checkpoint_interval_sec`, always after the item logs it covers.
+- **Item ledger (`state_dir/ledger.sqlite3`, local SQLite)** — maps every
+  migrated source item to its destination id and version, scoped to the job
+  and run. It lets a resumed pass skip what is already copied (no duplicate
+  mail after a crash) and gives delta passes the destination id they need.
+  Keep `state_dir` on persistent disk. If the ledger is lost, a resume
+  re-copies items it cannot prove were copied; a re-issued full job starts a
+  new run (fresh `run_id`) by design. Entries older than
+  `ledger_retention_days` are pruned at start-up.
+- **Deletions.** Exchange source deletions are counted and logged, never
+  replayed. OneDrive file deletions are replayed only with
+  `ENTRASHIFT_ONEDRIVE_REPLAY_DELETIONS=true` (it deletes destination copies);
+  folder deletions are never replayed.
+- **Expired delta tokens** (410 / `syncStateNotFound` / `resyncRequired`)
+  restart enumeration of that folder or drive; the ledger prevents duplicates.
+
+## Job outcomes and the queue message
+
+| Outcome | Status written | Queue message |
+|---|---|---|
+| completed | `completed` | ack |
+| cancelled (engineer, or job deleted) | none | ack |
+| paused (config `paused`, `budget_exhausted`) | `paused` | retry after `job_requeue_delay_sec` |
+| shutdown (SIGTERM) | none, job stays `running` | released at once (retry, delay 0) |
+| throttled (long `Retry-After`) | `backing_off` | retry after the `Retry-After` |
+| transient (network / 5xx / control plane down) | `backing_off`, `failed` after `job_max_transient_attempts` | retry later |
+| failed (`auth_expired`, `permission_revoked`, `quota_exceeded`, `failed`) | that status | ack |
+
+A message is acked only after its final status is stored in D1. If that write
+fails, the message is left for redelivery. Messages that cannot be parsed are
+delayed `queue_poison_retry_delay_sec` and dropped after
+`queue_poison_max_attempts`.
+
+Progress writes read the job first and stop the job if it was cancelled or
+deleted (the Worker's progress endpoint overwrites `status`, so this check is
+the engine's guard). The 30 s progress floor is never bypassed: a server 429
+pushes the next write back rather than failing the job.
+
+## Settings
+
+All settings are environment variables prefixed `ENTRASHIFT_` (or `.env`).
+See [`entrashift_engine/config.py`](./entrashift_engine/config.py) for the
+full list and limits. Ones you are most likely to change:
+
+| Setting | Default | Notes |
+|---|---|---|
+| `STATE_DIR` | `./state` | item ledger; must survive reboots |
+| `LOG_DIR` | `./logs` | JSON-lines logs |
+| `QUEUE_VISIBILITY_TIMEOUT_SEC` | 600 | lease length (max 43200) |
+| `JOB_REQUEUE_DELAY_SEC` | 300 | delay before a paused/transient job is retried |
+| `JOB_MAX_TRANSIENT_ATTEMPTS` | 5 | then the job is marked `failed` |
+| `GRAPH_MAX_RETRIES` | 8 | retries per Graph call |
+| `GRAPH_MAX_RETRY_AFTER_SEC` | 900 | longer waits requeue the job |
+| `ONEDRIVE_UPLOAD_CHUNK_BYTES` | 10485760 | multiple of 327680, ≤ 60 MiB |
+| `ONEDRIVE_REPLAY_DELETIONS` | false | destructive; opt in per deployment |
+| `LEDGER_RETENTION_DAYS` | 365 | ledger pruning |
 
 ## Layout
 
@@ -78,6 +148,7 @@ engine/
 │  ├─ control_plane.py    # client for /api/vm/* (CF Access headers, 30s floor)
 │  ├─ queue_consumer.py   # Cloudflare Queues HTTP pull + ack/retry
 │  ├─ checkpoint.py       # opaque resume state (survives reboot)
+│  ├─ ledger.py           # local SQLite map source item -> destination item
 │  ├─ job_context.py      # per-job deps + batched progress/item writes
 │  ├─ graph/
 │  │  ├─ client.py        # token-injecting HTTP client, Retry-After, typed errors
@@ -88,10 +159,12 @@ engine/
 │  │  ├─ importer.py      # createImportSession + upload
 │  │  └─ migrator.py      # folder/item delta orchestration, skip-and-log
 │  ├─ onedrive/
-│  │  └─ migrator.py      # delta copy, upload sessions, remediation
+│  │  ├─ migrator.py      # delta copy, streamed upload sessions, resume
+│  │  └─ naming.py        # SharePoint name / path-length remediation
 │  ├─ worker.py           # main async loop + graceful shutdown
 │  └─ __main__.py         # entrypoint (entrashift-engine)
-└─ tests/                 # contracts parity, throttle, checkpoint
+└─ tests/                 # pytest; Graph, Worker and Queue APIs faked with
+                          # httpx.MockTransport (fakes.py), no network calls
 ```
 
 ## Run (development)
@@ -124,8 +197,12 @@ entrashift-engine                # or: python -m entrashift_engine
    (plus the control-plane / queue ids) via the environment or a systemd unit —
    **no secrets on disk**.
 4. Run under a supervisor (systemd) that delivers **SIGTERM** on stop; the
-   engine drains the in-flight job to a checkpoint and exits cleanly. On reboot
-   it resumes from the last checkpoint.
+   engine stops at the next item boundary (cutting long backoff waits short),
+   flushes item logs and the checkpoint, releases the queue lease and exits.
+   The job is redelivered straight away and resumes from the checkpoint and
+   ledger. Give the unit a stop timeout of at least `http_timeout_sec` plus a
+   minute so an in-flight upload chunk can finish.
+5. Put `ENTRASHIFT_STATE_DIR` on the VM's persistent data disk.
 
 ## Deployment gate
 

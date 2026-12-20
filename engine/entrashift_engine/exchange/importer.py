@@ -18,12 +18,12 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Optional
+from datetime import UTC, datetime
 
 from ..contracts import TenantRole
 from ..exchange.exporter import ExportedItem
 from ..graph.client import GraphClient
+from ..graph.errors import GraphError
 from ..logging_setup import get_logger
 
 log = get_logger("exchange.importer")
@@ -38,7 +38,7 @@ class ImportedItem:
 
     source_item_id: str
     dest_item_id: str
-    change_key: Optional[str]
+    change_key: str | None
 
 
 class MailboxImporter:
@@ -47,9 +47,15 @@ class MailboxImporter:
     def __init__(self, graph: GraphClient, dest_tenant_id: str) -> None:
         self._graph = graph
         self._tenant_id = dest_tenant_id
-        self._import_url: Optional[str] = None
+        self._import_url: str | None = None
         self._import_url_expiry: float = 0.0
-        self._session_mailbox: Optional[str] = None
+        self._session_mailbox: str | None = None
+
+    def reset_session(self) -> None:
+        """Forget the current import URL (expired / rejected) so the next
+        import creates a new session."""
+        self._import_url = None
+        self._import_url_expiry = 0.0
 
     async def _ensure_session(self, mailbox_id: str) -> str:
         """Return a live import URL, (re)creating the session as needed."""
@@ -69,7 +75,13 @@ class MailboxImporter:
             expected=(200, 201),
         )
         body = resp.json()
-        self._import_url = body["importUrl"]
+        import_url = body.get("importUrl")
+        if not import_url:
+            raise GraphError(
+                "createImportSession returned no importUrl",
+                graph_code="ImportSessionInvalid",
+            )
+        self._import_url = str(import_url)
         self._session_mailbox = mailbox_id
         expiry = body.get("expirationDateTime")
         self._import_url_expiry = _parse_expiry(expiry)
@@ -86,45 +98,56 @@ class MailboxImporter:
         item: ExportedItem,
         *,
         mode: str = "create",
+        dest_item_id: str | None = None,
     ) -> ImportedItem:
         """Import a single exported item into ``dest_folder_id``.
 
-        ``mode`` is ``"create"`` on a full pass; ``"update"`` on a delta pass for
-        an item that already exists in the destination.
+        ``mode`` is ``"create"`` for an item the destination does not have yet,
+        or ``"update"`` to overwrite the copy the engine made earlier. Update
+        needs the **destination** item id (from the item ledger); sending the
+        source id, as an earlier version did, targets an item that does not
+        exist in the destination mailbox.
         """
+        if mode == "update" and not dest_item_id:
+            raise ValueError("update mode requires the destination item id")
         url = await self._ensure_session(mailbox_id)
         payload: dict[str, object] = {
             "FolderId": dest_folder_id,
             "Mode": mode,
             "Data": item.data,  # base64 opaque stream — never logged
         }
-        # For update mode, Exchange needs the destination item's id/changeKey;
-        # on create we let Exchange mint a new item id.
         if mode == "update":
-            payload["ItemId"] = item.item_id
-            if item.change_key:
-                payload["ChangeKey"] = item.change_key
+            payload["ItemId"] = dest_item_id
 
         resp = await self._graph.request(
             "POST",
             url,
             authenticated=False,  # preauthenticated importUrl — no bearer header
+            tenant_id=self._tenant_id,  # governor accounting for the destination
             json_body=payload,
             expected=(200, 201),
         )
-        body = resp.json()
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
         return ImportedItem(
             source_item_id=item.item_id,
-            dest_item_id=body.get("itemId", ""),
-            change_key=body.get("changeKey"),
+            dest_item_id=str(body.get("itemId") or body.get("ItemId") or dest_item_id or ""),
+            change_key=body.get("changeKey") or body.get("ChangeKey"),
         )
 
 
-def _parse_expiry(value: Optional[str]) -> float:
+def _parse_expiry(value: str | None) -> float:
     if not value:
         # Unknown expiry — assume a short-lived session so we refresh promptly.
         return time.time() + 300
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return time.time() + 300
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.timestamp()

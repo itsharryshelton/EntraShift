@@ -52,6 +52,16 @@ export const TERMINAL_STATUSES: JobStatus[] = [
   'failed',
 ];
 
+/** Distinct failure states (subset of TERMINAL_STATUSES). */
+export const FAILURE_STATUSES: JobStatus[] = ['auth_expired', 'permission_revoked', 'quota_exceeded', 'failed'];
+
+/**
+ * States `POST /api/jobs/:id/retry` accepts: every failure state plus `cancelled`. A retry keeps
+ * the checkpoint, so the engine resumes where the job stopped (a job whose last pass was a delta
+ * pass is retried as a delta pass).
+ */
+export const RETRYABLE_STATUSES: JobStatus[] = [...FAILURE_STATUSES, 'cancelled'];
+
 /** Per-item outcome for the skip-and-log record (item-level failures never fail the job). */
 export type ItemStatus = 'skipped' | 'failed';
 
@@ -103,12 +113,50 @@ export interface Job {
    */
   checkpoint: Record<string, unknown> | null;
   attempts: number;
+  /**
+   * Monotonic dispatch counter, bumped every time the control plane (re)dispatches the job
+   * (create / re-issue, retry, delta). Matches `JobDispatchMessage.dispatchSeq` of the newest
+   * message; a message with a LOWER seq is a stale redelivery and must be acked without work.
+   */
+  dispatchSeq: number;
   errorClass: string | null;
   errorDetail: string | null;
   createdAt: string;
   updatedAt: string;
   startedAt: string | null;
   completedAt: string | null;
+}
+
+/** A user (or one of its workloads) that POST /api/jobs did not start, and why. */
+export interface JobSkip {
+  migrationUserId: string;
+  /** Set when only one workload was skipped (e.g. it already has an active job). */
+  workload?: Workload;
+  reason: string;
+}
+
+/** POST /api/jobs → 201. */
+export interface CreateJobsResponse {
+  /** The jobs created (or re-issued) and dispatched by this call. */
+  created: Job[];
+  /** Users / workloads that were not started, with the reason. */
+  skipped: JobSkip[];
+}
+
+/** One CSV import row the Worker refused. */
+export interface CsvImportRejection {
+  /** 1-based line in the uploaded file where the row starts (line 1 is the header). */
+  line: number;
+  reason: string;
+  /** The row's original text (no line ending), clipped to 500 characters. */
+  raw: string;
+}
+
+/** POST /api/migration-users/import → 200. Valid rows are added even when others are rejected. */
+export interface CsvImportResponse {
+  /** Number of rows added to (or updated in) the migration queue. */
+  accepted: number;
+  rejected: CsvImportRejection[];
 }
 
 export interface JobItem {
@@ -216,9 +264,47 @@ export interface EngineConfig {
   paused: boolean;
 }
 
+/** Lowest audit retention the Worker accepts: lowering it deletes evidence at the next prune. */
+export const MIN_AUDIT_RETENTION_DAYS = 30;
+
+/**
+ * Bounds `PATCH /api/config` enforces for each tunable (inclusive). The Worker validates against
+ * this table and the Settings screen validates against it before sending, so the two can't drift.
+ * `GET /api/config` returns EngineConfig plus `auditRetentionDays`.
+ */
+export const CONFIG_BOUNDS = {
+  minPollIntervalSec: { min: 30, max: 3600, integer: true }, // never below the 30s floor
+  perMailboxConcurrency: { min: 1, max: 10, integer: true },
+  perTenantConcurrency: { min: 1, max: 20, integer: true },
+  exchangeExportBatchSize: { min: 1, max: 20, integer: true }, // Graph hard limit
+  onedriveUploadSessionThresholdBytes: { min: 1_048_576, max: 268_435_456, integer: true },
+  itemMaxRetries: { min: 0, max: 20, integer: true },
+  auditRetentionDays: { min: MIN_AUDIT_RETENTION_DAYS, max: 365, integer: true },
+  budgetSoftFraction: { min: 0.5, max: 0.99, integer: false },
+} as const satisfies Record<string, { min: number; max: number; integer: boolean }>;
+
+export type ConfigKey = keyof typeof CONFIG_BOUNDS;
+
 /* ------------------------------------------------------------------ *
  * UI-facing summaries
  * ------------------------------------------------------------------ */
+
+/** POST /api/tenants/:id/test — app-only token probe + per-scope admin-consent check. */
+export interface TenantConnectionTest {
+  tokenAcquired: boolean;
+  tenantId: string;
+  scopes: Array<{ scope: string; granted: boolean }>;
+  missingConsents: string[];
+  /**
+   * Why the token could not be acquired (absent when `tokenAcquired`):
+   *  - `token_invalid_client`: Entra rejected the stored credentials (wrong/expired client secret,
+   *    unknown app or tenant). Retrying will not help — rotate the secret.
+   *  - `token_error`: transient (Entra unreachable, 5xx, throttled). Try again later.
+   */
+  errorCode?: 'token_invalid_client' | 'token_error';
+  /** Human-readable reason (Entra's AADSTS line, never the secret). */
+  message?: string;
+}
 
 export interface FreeTierBudget {
   day: string; // YYYY-MM-DD (UTC)
@@ -227,6 +313,35 @@ export interface FreeTierBudget {
   queueOps: { used: number; limit: number };
   /** True once any counter crosses the soft threshold and the governor engaged. */
   degraded: boolean;
+}
+
+/** GET /api/metrics/throughput?window= — `24h` (hourly buckets) or `7d` (6-hour buckets). */
+export type ThroughputWindow = '24h' | '7d';
+
+export interface ThroughputPoint {
+  /** Bucket start, ISO-8601 UTC (`YYYY-MM-DDTHH:00:00Z`). */
+  start: string;
+  /** Items migrated in the bucket (all workloads). */
+  items: number;
+  /** Bytes migrated in the bucket (all workloads). */
+  bytes: number;
+}
+
+/**
+ * Migration throughput over a window, from the hourly rollup the Worker keeps as engine progress
+ * arrives. Zero-filled and oldest first; the last bucket is the current, still-filling one.
+ */
+export interface ThroughputSeries {
+  window: ThroughputWindow;
+  /** 3600 for `24h` (24 points), 21600 for `7d` (28 points, aligned to 00/06/12/18 UTC). */
+  bucketSeconds: number;
+  /** Start of the first bucket (inclusive), ISO-8601 UTC. */
+  from: string;
+  /** End of the last bucket (exclusive), ISO-8601 UTC. */
+  to: string;
+  points: ThroughputPoint[];
+  totals: { items: number; bytes: number };
+  byWorkload: Record<Workload, { items: number; bytes: number }>;
 }
 
 export interface PerUserReport {
@@ -243,6 +358,36 @@ export interface PerUserReport {
     durationSec: number | null;
     deltaPasses: number;
   }>;
+}
+
+/* ------------------------------------------------------------------ *
+ * Error envelope
+ * ------------------------------------------------------------------ */
+
+/**
+ * `error.code` values in the standard error envelope (api-spec.md). HTTP status per code:
+ * unauthorized 401 · forbidden 403 · csrf 403 · rate_limited 429 · budget_exhausted 429 ·
+ * not_found 404 · validation 400 · conflict 409 · graph_error 502 · token_error 502 ·
+ * token_invalid_client 424 · internal 500.
+ */
+export type ApiErrorCode =
+  | 'unauthorized'
+  | 'forbidden'
+  | 'csrf'
+  | 'rate_limited'
+  | 'budget_exhausted'
+  | 'not_found'
+  | 'validation'
+  | 'conflict'
+  | 'graph_error'
+  /** Transient Graph-token failure (Entra unreachable / 5xx / throttled): retry later. */
+  | 'token_error'
+  /** Entra rejected the tenant app credentials (bad/expired secret, unknown app/tenant): rotate the secret. */
+  | 'token_invalid_client'
+  | 'internal';
+
+export interface ErrorEnvelope {
+  error: { code: ApiErrorCode; message: string; detail?: string };
 }
 
 /* ------------------------------------------------------------------ *

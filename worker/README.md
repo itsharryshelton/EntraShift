@@ -36,9 +36,10 @@ src/
     access.ts         Cf-Access-Jwt-Assertion validation for /api/vm/* (service tokens only)
   middleware/         session + CSRF/origin · Access token · rate limits · budget guard · security headers
   graph/client.ts     Worker-side Graph: client-credentials tokens, discovery, connection test,
-                      $batch provisioning, UPN resolution, OneDrive pre-provisioning
+                      $batch helper (used by provisioning), UPN resolution
   routes/             one module per api-spec section, wired in routes/index.ts
-migrations/           0001_init.sql (never edited) · 0002_indexes.sql (query-efficiency indexes)
+migrations/           0001_init.sql (never edited) · 0002_indexes.sql (query-efficiency indexes) ·
+                      0003_throughput.sql (hourly throughput rollup for the Dashboard)
 test/                 Vitest inside workerd with a real local D1 (see "Tests")
 ```
 
@@ -49,7 +50,8 @@ Worker matches them exactly so the VM engine and Web UI interoperate.
 ## Configure
 
 1. **D1** - create the database and set its id in `wrangler.jsonc`, then apply **all** migrations
-   (`0002_indexes.sql` is additive; existing databases just need the apply re-run):
+   (`0002_indexes.sql` and `0003_throughput.sql` are additive; existing databases just need the
+   apply re-run):
    ```sh
    wrangler d1 create entrashift          # copy database_id into wrangler.jsonc
    npm run db:migrate                      # local
@@ -89,9 +91,10 @@ Worker matches them exactly so the VM engine and Web UI interoperate.
    `email` claim (interactive users) are refused on the VM API.
 8. **Cron** — `wrangler.jsonc` declares one trigger (`17 3 * * *`, daily 03:17 UTC) that runs
    `scheduled.ts`. It uses 1 of the 5 free-tier cron triggers.
-9. **Static asset headers** — static files are served by the ASSETS binding *before* the Worker
-   runs, so the Worker's security headers only reach the SPA fallback (`index.html` on client
-   routes). Ship the same headers for assets with `web/public/_headers` (see "Security headers").
+9. **Static asset headers** — static files (and `index.html` for client-side routes) are served by
+   Workers Static Assets *without* running the Worker, so they take their headers from
+   `web/public/_headers`, which Vite copies into `web/dist` (wrangler reads it as header rules; it
+   is not served as a file). See "Security headers".
 
 ## Develop / test / deploy
 
@@ -136,7 +139,7 @@ assertions, create sessions, and drive the UI API with the cookie + CSRF + same-
 - **CSRF** — every non-GET UI request needs the session's CSRF token (`X-CSRF-Token`, compared in
   constant time) **and** must be same-origin (`Sec-Fetch-Site` same-origin/none; `Origin`, if
   present, must equal the Worker's origin; `Origin: null` is refused). The password CSV download
-  (GET with a side effect) also enforces the same-origin check.
+  purges plaintext, so it is a `POST` and gets exactly these checks.
 - **Tenant secrets** — AES-256-GCM, format `v2:<base64>`, with AAD binding each ciphertext to its
   role, tenant id and client id (a row swapped between tenants will not decrypt). Pre-v2
   ciphertexts still decrypt and are re-encrypted on first use. Temporary passwords are bound to
@@ -158,10 +161,13 @@ assertions, create sessions, and drive the UI API with the cookie + CSRF + same-
 All Worker responses get `X-Content-Type-Options`, `X-Frame-Options: DENY`,
 `Referrer-Policy: no-referrer`, HSTS, `Cross-Origin-Opener-Policy` and a restrictive
 `Permissions-Policy`. API/auth responses also get `Content-Security-Policy: default-src 'none'`,
-`Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: no-store`. The SPA fallback gets
-`SPA_CSP` from `src/middleware/headers.ts` (`script-src 'self'`, so the UI must not rely on inline
-scripts; `form-action` allows `login.microsoftonline.com`). Mirror that policy in
-`web/public/_headers` so directly served assets carry it too.
+`Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: no-store`. The SPA gets `SPA_CSP`
+(`script-src 'self'`, so the UI has no inline scripts — the pre-paint theme script is
+`web/public/theme-init.js`; `form-action` allows `login.microsoftonline.com`).
+
+The values live once, in `shared/securityHeaders.ts`. The middleware imports them; directly served
+assets get them from `web/public/_headers`, and `web/src/securityHeaders.test.ts` fails if that file
+drifts from the shared constants or if `index.html` gains an inline script.
 
 ## Free-tier budget governor
 
@@ -187,15 +193,28 @@ scripts; `form-action` allows `login.microsoftonline.com`). Mirror that policy i
 
 - deletes `audit_log` rows older than `auditRetentionDays` (enforced minimum **30** days, maximum 365),
 - deletes expired sessions and any leftover `auth_flow` rows,
-- deletes `budget_counters` days older than 90 days.
+- deletes `budget_counters` days older than 90 days,
+- deletes `throughput_hourly` buckets older than 8 days.
+
+## Throughput rollup
+
+`throughput_hourly` (migration 0003) holds one row per UTC hour and workload with the items and
+bytes migrated in that hour. It is written in the **same D1 batch** as an accepted engine progress
+or checkpoint write: an `INSERT … SELECT … ON CONFLICT DO UPDATE` placed before the job `UPDATE`,
+with the same `WHERE` clause, adds the increase in `progress_current` / `bytes_done` since the
+previous write. Negative deltas (a re-issued job, an engine that restarted lower) add nothing, and
+when nothing grew no row is written. So it costs no extra round trip and at most one extra D1 row
+write per accepted engine write (metered by the budget governor).
+`GET /api/metrics/throughput?window=24h|7d` reads it (one indexed range read, ≤ 336 rows).
 
 ## Notes / assumptions
 
 - The Web UI build (`../web/dist`) is served via the `ASSETS` binding with SPA fallback; build the
   UI before deploying.
 - `itemsSucceeded` in reports is derived (`progressCurrent − skipped − failed`, floored at 0).
-- OneDrive pre-provisioning uses a drive-root touch as a best-effort trigger; guaranteed
-  pre-provisioning via the SharePoint Admin API is documented for the deployment guide.
+- OneDrive pre-provisioning (in `routes/provision.ts`) uses a batched drive-root touch as a
+  best-effort trigger; guaranteed pre-provisioning via the SharePoint Admin API is documented
+  for the deployment guide.
 - Provisioning uses Graph `$batch` (20 requests per call): for 100 users that is ~15 Graph
   subrequests instead of ~300, which keeps the call within the free-tier 50-subrequest limit.
 - A job can only be re-created, retried or delta'd through conditional state transitions; a

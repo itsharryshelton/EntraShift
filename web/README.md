@@ -20,7 +20,11 @@ fall back to `index.html`; `/api/*` and `/auth/*` are handled by the Worker.
 
 ```
 web/
-├─ index.html                 # sets theme before paint (no FOUC)
+├─ index.html                 # no inline scripts (CSP script-src 'self')
+├─ public/
+│  ├─ theme-init.js            # sets the theme before paint (no FOUC); blocking <script src>
+│  └─ _headers                 # CSP + security headers for Workers Static Assets
+│                              #   (must match shared/securityHeaders.ts; see securityHeaders.test.ts)
 ├─ src/
 │  ├─ main.tsx                 # entry: fonts, tokens, styles, mount
 │  ├─ App.tsx                  # router + auth gate

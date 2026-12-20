@@ -86,7 +86,9 @@ tenantsRouter.post('/:id/test', async (c) => {
     'tenant_test',
     `${material.role}:${material.tenantId}`,
     !result.tokenAcquired
-      ? 'token acquisition failed'
+      ? result.errorCode === 'token_invalid_client'
+        ? 'credentials rejected (rotate the client secret)'
+        : 'token acquisition failed (transient)'
       : result.missingConsents.length
         ? `missing: ${result.missingConsents.join(', ')}`
         : 'ok',

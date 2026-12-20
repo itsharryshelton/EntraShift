@@ -31,6 +31,12 @@ import type {
   PerUserReport,
   EngineConfig,
   TenantRole,
+  TenantConnectionTest,
+  CreateJobsResponse,
+  CsvImportResponse,
+  ThroughputSeries,
+  ThroughputWindow,
+  ApiErrorCode as SharedApiErrorCode,
 } from '@shared/contracts';
 import { saveBlob, filenameFromDisposition } from './download';
 
@@ -39,21 +45,11 @@ import { saveBlob, filenameFromDisposition } from './download';
  * ------------------------------------------------------------------ */
 
 export type ApiErrorCode =
-  | 'unauthorized'
-  | 'forbidden'
-  | 'csrf'
-  | 'rate_limited'
-  | 'budget_exhausted'
-  | 'not_found'
-  | 'validation'
-  | 'conflict'
-  | 'graph_error'
-  | 'token_error'
-  | 'internal'
+  | SharedApiErrorCode
   | 'network' // client-synthesized: request never reached the Worker
   | 'unknown';
 
-const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
+const KNOWN_CODES: ReadonlySet<string> = new Set<SharedApiErrorCode>([
   'unauthorized',
   'forbidden',
   'csrf',
@@ -64,6 +60,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   'conflict',
   'graph_error',
   'token_error',
+  'token_invalid_client',
   'internal',
 ]);
 
@@ -162,6 +159,8 @@ export function describeError(e: unknown, fallback = 'Something went wrong.'): s
       return 'The request could not be verified. Reload the page and try again.';
     case 'network':
       return 'Could not reach the control plane. Check your connection and try again.';
+    case 'token_invalid_client':
+      return 'Entra ID rejected the tenant app credentials (wrong or expired client secret). Rotate the secret in Tenant Connections.';
     default:
       return e.message || fallback;
   }
@@ -411,12 +410,8 @@ export interface ScopeCheck {
   granted: boolean;
   purpose?: string;
 }
-export interface TenantTestResult {
-  tokenAcquired: boolean;
-  scopes: ScopeCheck[];
-  missingConsents: string[];
-  message?: string;
-}
+/** POST /api/tenants/:id/test result (shared contract; `purpose` is UI-only decoration). */
+export type TenantTestResult = Omit<TenantConnectionTest, 'scopes'> & { scopes: ScopeCheck[] };
 
 export const tenants = {
   list: (signal?: AbortSignal) => request<TenantSummary[]>('/api/tenants', { signal }),
@@ -453,10 +448,7 @@ export interface Paged<T> {
   items: T[];
   cursor: string | null;
 }
-export interface ImportResult {
-  accepted: number;
-  rejected: Array<{ line: number; reason: string; raw?: string }>;
-}
+export type ImportResult = CsvImportResponse;
 
 export const discovery = {
   users: (params: { search?: string; cursor?: string } = {}, signal?: AbortSignal) => {
@@ -513,20 +505,30 @@ export interface ProvisionResult {
   credentialsPending: boolean;
 }
 
+/** GET /api/passwords */
+export interface PasswordsPending {
+  pending: number;
+}
+
 export const provisioning = {
   provision: (migrationUserIds: string[]) =>
     request<ProvisionResult>('/api/provision', {
       method: 'POST',
       body: { migrationUserIds },
     }),
+  /** GET /api/passwords — how many temp credentials await the one-time download. */
+  pending: (signal?: AbortSignal) => request<PasswordsPending>('/api/passwords', { signal }),
   /**
-   * One-time temp-password CSV (§7.4). Requires the acknowledge flag; the
-   * Worker purges plaintext from D1 as it serves the file. Returned as a Blob
-   * and handed straight to the download manager, so the credentials never
-   * become a JS string, React state, or the DOM.
+   * One-time temp-password CSV (§7.4): POST /api/passwords/download with
+   * `{ acknowledge: true }` (+ the CSRF token, as for every write). The Worker
+   * purges the plaintext from D1 as it serves the file. Returned as a Blob and
+   * handed straight to the download manager, so the credentials never become a
+   * JS string, React state, or the DOM.
    */
   downloadPasswords: async (acknowledge: true, signal?: AbortSignal): Promise<Blob> => {
-    const res = await send(`/api/passwords/download?acknowledge=${String(acknowledge)}`, {
+    const res = await send('/api/passwords/download', {
+      method: 'POST',
+      body: { acknowledge },
       accept: 'text/csv',
       signal,
     });
@@ -536,8 +538,9 @@ export const provisioning = {
 
 /* ---- Jobs / monitor ---- */
 export const jobs = {
+  /** POST /api/jobs → the created jobs plus the users/workloads skipped, with reasons. */
   create: (migrationUserIds: string[]) =>
-    request<Job[]>('/api/jobs', { method: 'POST', body: { migrationUserIds } }),
+    request<CreateJobsResponse>('/api/jobs', { method: 'POST', body: { migrationUserIds } }),
   list: (signal?: AbortSignal) => request<Job[]>('/api/jobs', { signal }),
   get: (id: string, signal?: AbortSignal) =>
     request<Job>(`/api/jobs/${encodeURIComponent(id)}`, { signal }),
@@ -601,6 +604,12 @@ export const audit = {
 
 export const budget = {
   get: (signal?: AbortSignal) => request<FreeTierBudget>('/api/budget', { signal }),
+};
+
+export const metrics = {
+  /** GET /api/metrics/throughput — zero-filled series from the Worker's hourly rollup. */
+  throughput: (window: ThroughputWindow, signal?: AbortSignal) =>
+    request<ThroughputSeries>(`/api/metrics/throughput?window=${encodeURIComponent(window)}`, { signal }),
 };
 
 /**

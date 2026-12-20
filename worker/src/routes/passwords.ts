@@ -6,8 +6,8 @@
  * concurrent requests can never both receive the passwords. Requires an explicit acknowledge flag
  * (the UI shows a credential-handling warning + checkbox). The download is audit-logged.
  *
- * This is a state-changing GET (contract), so it gets the CSRF defences a POST would: cross-site
- * fetch-metadata/Origin are refused, and if the client sends X-CSRF-Token it must be valid.
+ * The download purges plaintext, so it is a POST: the UI-plane guard (middleware/session.ts)
+ * requires the session's X-CSRF-Token and a same-origin request, like every other write.
  *
  * SECURITY: after download the passwords are unrecoverable from the control plane. Every account is
  * force-change-at-next-sign-in, so the exposure window is a single first sign-in. The CSV itself
@@ -22,7 +22,7 @@ import { credentialAad, decryptSecret } from '../lib/crypto';
 import { serializeCsv } from '../lib/csv';
 import { billUsage } from '../lib/budget';
 import { audit } from '../lib/audit';
-import { assertCsrfToken, assertSameOriginRequest } from '../middleware/session';
+import { readJsonObject } from '../lib/validate';
 import * as credsDb from '../db/credentials';
 
 export const passwordsRouter = new Hono<AppEnv>();
@@ -32,12 +32,19 @@ passwordsRouter.get('/', async (c) => {
   return c.json({ pending: await credsDb.countPending(c.env.DB) });
 });
 
-/** GET /api/passwords/download?acknowledge=true — one-time CSV, purged before it is returned. */
-passwordsRouter.get('/download', async (c) => {
-  assertSameOriginRequest(c);
-  if (c.req.header('X-CSRF-Token') !== undefined) assertCsrfToken(c, c.get('session').csrfToken);
-  if (c.req.query('acknowledge') !== 'true') {
-    throw err.validation('Download requires acknowledge=true (the file contains live credentials)');
+/**
+ * POST /api/passwords/download — body `{ "acknowledge": true }` (the query form `?acknowledge=true`
+ * is also accepted). One-time CSV, purged before it is returned. CSRF + same-origin are enforced by
+ * the UI-plane guard because this is not a safe method.
+ */
+passwordsRouter.post('/download', async (c) => {
+  let acknowledged = c.req.query('acknowledge') === 'true';
+  if (!acknowledged && (c.req.header('content-type') ?? '').includes('application/json')) {
+    const body = await readJsonObject(c, 1024);
+    acknowledged = body.acknowledge === true;
+  }
+  if (!acknowledged) {
+    throw err.validation('Download requires acknowledge: true (the file contains live credentials)');
   }
 
   const claimed = await credsDb.claimAndPurge(c.env.DB, nowIso());

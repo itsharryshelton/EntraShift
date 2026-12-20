@@ -108,4 +108,22 @@ describe('UserDiscovery', () => {
     expect(screen.getAllByText('Ada Lovelace')).toHaveLength(1);
     expect(vi.mocked(discovery.users).mock.calls.filter(([p]) => p?.cursor)).toHaveLength(1);
   });
+
+  it('shows each rejected CSV row with its original text', async () => {
+    const user = userEvent.setup();
+    vi.mocked(discovery.users).mockResolvedValue({ items: [], cursor: null });
+    vi.mocked(migrationUsers.importCsv).mockResolvedValue({
+      accepted: 1,
+      rejected: [{ line: 3, reason: 'Malformed SourceEmail: bad', raw: 'bad,,true,true,false' }],
+    });
+    renderScreen(<UserDiscovery />);
+    await user.click(await screen.findByRole('button', { name: /Import CSV/ }));
+    await user.click(screen.getByRole('button', { name: 'Insert sample' }));
+    await user.click(screen.getByRole('button', { name: /Validate & import/ }));
+
+    const grid = await screen.findByRole('table', { name: 'Rejected CSV rows' });
+    const row = within(grid).getByText('Malformed SourceEmail: bad').closest('tr')!;
+    expect(within(row).getByText('3')).toBeInTheDocument();
+    expect(within(row).getByText('bad,,true,true,false')).toBeInTheDocument();
+  });
 });

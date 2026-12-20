@@ -46,16 +46,20 @@ import { jobs as jobsApi, ApiError, describeError } from '../lib/api';
 import { usePoll, getPollIntervalMs } from '../lib/usePoll';
 import { useQueryState, useSetQuery } from '../lib/useQueryState';
 import { formatRelative, toPercent } from '../lib/format';
-import { TERMINAL_STATUSES, type Job, type JobStatus, type Workload } from '@shared/contracts';
+import {
+  FAILURE_STATUSES,
+  RETRYABLE_STATUSES,
+  TERMINAL_STATUSES,
+  type Job,
+  type JobStatus,
+  type Workload,
+} from '@shared/contracts';
 
 const TERMINAL = new Set<JobStatus>(TERMINAL_STATUSES);
-/** Mirrors the Worker's retry guard (worker/src/routes/jobs.ts RETRYABLE). */
-export const RETRYABLE = new Set<JobStatus>([
-  'auth_expired',
-  'permission_revoked',
-  'quota_exceeded',
-  'failed',
-]);
+/** States the Worker's retry endpoint accepts: failures + cancelled (shared contract). */
+export const RETRYABLE = new Set<JobStatus>(RETRYABLE_STATUSES);
+/** Failure states: ranked first, shown with their error, and the scope of "Retry all failed". */
+export const FAILED = new Set<JobStatus>(FAILURE_STATUSES);
 const DELTA_ELIGIBLE = new Set<JobStatus>(['completed', 'delta_pending']);
 const ATTENTION = new Set<JobStatus>([
   'auth_expired',
@@ -84,7 +88,7 @@ export function jobInView(job: Job, view: MonitorView): boolean {
 
 /** Sort: needs-attention first, then running, then by most recently updated. */
 function rank(j: Job): number {
-  if (RETRYABLE.has(j.status)) return 0;
+  if (FAILED.has(j.status)) return 0;
   if (j.status === 'backing_off' || j.status === 'paused') return 1;
   if (!TERMINAL.has(j.status)) return 2;
   return 3;
@@ -138,7 +142,8 @@ export function MigrationMonitor() {
 
   const throttled = jobs.filter((j) => j.status === 'backing_off');
   const paused = jobs.filter((j) => j.status === 'paused');
-  const retryable = jobs.filter((j) => RETRYABLE.has(j.status));
+  // Bulk retry covers failures only: a cancelled job was stopped on purpose and is retried one by one.
+  const retryable = jobs.filter((j) => FAILED.has(j.status));
 
   // One remediation banner per failure state (not per job).
   const remediation = useMemo(() => {
@@ -383,7 +388,14 @@ export function MigrationMonitor() {
                 job={job}
                 busy={busy.has(job.id)}
                 onCancel={() => setCancelTarget(job)}
-                onRetry={() => void runAction(job, jobsApi.retry, 'Job re-dispatched.', 'Retry failed')}
+                onRetry={() =>
+                  void runAction(
+                    job,
+                    jobsApi.retry,
+                    job.status === 'cancelled' ? 'Job re-dispatched; it resumes from its checkpoint.' : 'Job re-dispatched.',
+                    'Retry failed',
+                  )
+                }
                 onDelta={() => void runAction(job, jobsApi.delta, 'Delta pass queued.', 'Could not queue delta pass')}
               />
             </li>
@@ -403,8 +415,7 @@ export function MigrationMonitor() {
             Cancelling the <strong>{cancelTarget?.workload}</strong> job for{' '}
             <strong>{cancelTarget?.sourceEmail}</strong> stops the current pass at the
             engine&apos;s next poll. Items already migrated stay in the destination.
-            The control plane only retries failed jobs, so a cancelled job cannot be
-            restarted from the Monitor.
+            You can retry a cancelled job later; it resumes from its last checkpoint.
           </>
         }
       />
@@ -420,7 +431,8 @@ export function MigrationMonitor() {
         consequence={
           <>
             Re-dispatches <strong>{retryable.length}</strong> failed job
-            {retryable.length === 1 ? '' : 's'} as full passes. Fix the cause first —
+            {retryable.length === 1 ? '' : 's'}; each resumes from its last checkpoint.
+            Cancelled jobs are not included. Fix the cause first —
             jobs failing with <em>auth expired</em> or <em>permission revoked</em> will
             fail again until the tenant connection is repaired. Each retry uses one
             queue operation from the daily free-tier budget.
@@ -491,7 +503,7 @@ function JobRow({
           label={`${job.workload} migration for ${job.sourceEmail}`}
         />
 
-        {job.errorDetail && RETRYABLE.has(job.status) && (
+        {job.errorDetail && FAILED.has(job.status) && (
           <p className="mono text-xs" style={{ color: 'var(--color-error-text)', wordBreak: 'break-word' }}>
             {job.errorDetail}
           </p>

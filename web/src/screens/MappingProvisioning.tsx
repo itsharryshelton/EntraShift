@@ -57,7 +57,7 @@ import {
 } from '../lib/api';
 import { saveBlob } from '../lib/download';
 import { isEmailLike, todayUtc } from '../lib/validate';
-import type { Job, MigrationUser, MappingStatus } from '@shared/contracts';
+import type { Job, MigrationUser, MappingStatus, Workload } from '@shared/contracts';
 import { TERMINAL_STATUSES } from '@shared/contracts';
 
 const MAP_BADGE: Record<MappingStatus, { label: string; variant: 'neutral' | 'success' | 'warning' | 'error' | 'info' }> = {
@@ -70,27 +70,6 @@ const MAP_BADGE: Record<MappingStatus, { label: string; variant: 'neutral' | 'su
 
 type StatusFilter = 'all' | MappingStatus;
 const STATUS_FILTERS: StatusFilter[] = ['all', 'unmapped', 'mapped', 'auto_create', 'provisioned', 'invalid'];
-
-/**
- * Credentials-pending is only known from the provision response, so it is
- * remembered for the browser session (a boolean — never the credentials).
- */
-const PENDING_KEY = 'entrashift.credentialsPending';
-function readPending(): boolean {
-  try {
-    return sessionStorage.getItem(PENDING_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-function writePending(v: boolean): void {
-  try {
-    if (v) sessionStorage.setItem(PENDING_KEY, '1');
-    else sessionStorage.removeItem(PENDING_KEY);
-  } catch {
-    /* storage blocked: the banner just won't survive a reload */
-  }
-}
 
 const TERMINAL = new Set<Job['status']>(TERMINAL_STATUSES);
 
@@ -123,8 +102,12 @@ export function MappingProvisioning() {
   const [editing, setEditing] = useState<{ user: MigrationUser; autoCreate: boolean } | null>(null);
   const [provisioningBusy, setProvisioningBusy] = useState(false);
   const [provisionFailures, setProvisionFailures] = useState<Array<{ email: string; reason: string }>>([]);
+  const [jobSkips, setJobSkips] = useState<Array<{ email: string; workload?: Workload; reason: string }>>([]);
   const [pwModalOpen, setPwModalOpen] = useState(false);
-  const [credentialsPending, setCredentialsPendingState] = useState(readPending);
+  // Server-driven (GET /api/passwords): survives reloads and other browsers,
+  // and clears once anyone has downloaded the CSV.
+  const pendingState = useAsync((s) => provisioning.pending(s), []);
+  const credentialsPending = (pendingState.data?.pending ?? 0) > 0;
   const [confirmStart, setConfirmStart] = useState(false);
   const [starting, setStarting] = useState(false);
   const [pendingRows, setPendingRows] = useState<Set<string>>(new Set());
@@ -132,9 +115,10 @@ export function MappingProvisioning() {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
 
+  /** Optimistically show/clear the reminder, then confirm with the Worker. */
   const setCredentialsPending = (v: boolean) => {
-    writePending(v);
-    setCredentialsPendingState(v);
+    pendingState.setData((prev) => ({ pending: v ? Math.max(prev?.pending ?? 0, 1) : 0 }));
+    pendingState.reload();
   };
 
   const rows = usersState.data ?? [];
@@ -265,13 +249,21 @@ export function MappingProvisioning() {
     if (ready.length === 0) return;
     setStarting(true);
     try {
-      const created = await jobsApi.create(ready.map((r) => r.id));
+      const { created, skipped } = await jobsApi.create(ready.map((r) => r.id));
       toast.success(
         `${created.length} job${created.length === 1 ? '' : 's'} queued. Track them in the Migration Monitor.`,
       );
-      if (created.length < readyJobCount) {
+      setJobSkips(
+        skipped.map((k) => ({
+          email: byId.get(k.migrationUserId)?.sourceEmail ?? k.migrationUserId,
+          workload: k.workload,
+          reason: k.reason,
+        })),
+      );
+      if (skipped.length) {
         toast.info(
-          `${readyJobCount - created.length} job${readyJobCount - created.length === 1 ? ' was' : 's were'} skipped by the control plane (check mappings).`,
+          `${skipped.length} ${skipped.length === 1 ? 'entry was' : 'entries were'} skipped by the control plane. See the details above the table.`,
+          'Some jobs not started',
         );
       }
       setConfirmStart(false);
@@ -471,6 +463,20 @@ export function MappingProvisioning() {
               </li>
             ))}
             {provisionFailures.length > 10 && <li>…and {provisionFailures.length - 10} more.</li>}
+          </ul>
+        </Banner>
+      )}
+
+      {jobSkips.length > 0 && (
+        <Banner tone="warning" title="Some users were not started" onClose={() => setJobSkips([])}>
+          <ul className="remediation-list">
+            {jobSkips.slice(0, 10).map((k) => (
+              <li key={`${k.email}:${k.workload ?? ''}`}>
+                <span className="mono text-xs">{k.email}</span>
+                {k.workload && <> ({k.workload})</>} — {k.reason}
+              </li>
+            ))}
+            {jobSkips.length > 10 && <li>…and {jobSkips.length - 10} more.</li>}
           </ul>
         </Banner>
       )}

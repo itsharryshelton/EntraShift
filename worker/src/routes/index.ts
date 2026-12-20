@@ -33,6 +33,7 @@ import { reportsRouter } from './reports';
 import { auditRouter } from './audit';
 import { budgetRouter } from './budget';
 import { configRouter } from './config';
+import { metricsRouter } from './metrics';
 import { vmRouter } from './vm';
 
 export { authRouter };
@@ -90,4 +91,5 @@ apiRouter.route('/reports', reportsRouter);
 apiRouter.route('/audit', auditRouter);
 apiRouter.route('/budget', budgetRouter);
 apiRouter.route('/config', configRouter);
+apiRouter.route('/metrics', metricsRouter);
 apiRouter.route('/vm', vmRouter);

@@ -15,7 +15,7 @@
 
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import type { Job, JobDispatchMessage, Workload } from '@shared/contracts';
+import type { CreateJobsResponse, Job, JobDispatchMessage, JobSkip, Workload } from '@shared/contracts';
 import type { AppEnv } from '../env';
 import { ApiError, err } from '../lib/errors';
 import { uuid } from '../lib/ids';
@@ -66,7 +66,7 @@ jobsRouter.post('/', async (c) => {
   const existing = await jobsDb.statusesForUsers(c.env.DB, users.map((u) => u.id));
   const activeKey = new Set(existing.filter((j) => !isTerminal(j.status)).map((j) => `${j.migrationUserId}:${j.workload}`));
 
-  const skipped: Array<{ migrationUserId: string; reason: string }> = [];
+  const skipped: JobSkip[] = [];
   const planned: Array<{ userId: string; workload: Workload; stmtIndex: number }> = [];
   const stmts: D1PreparedStatement[] = [];
   const auditStmts: D1PreparedStatement[] = [];
@@ -96,7 +96,7 @@ jobsRouter.post('/', async (c) => {
     const started: Workload[] = [];
     for (const workload of workloads) {
       if (activeKey.has(`${id}:${workload}`)) {
-        skipped.push({ migrationUserId: id, reason: `${workload} job already in progress` });
+        skipped.push({ migrationUserId: id, workload, reason: `${workload} job already in progress` });
         continue;
       }
       planned.push({ userId: id, workload, stmtIndex: stmts.length });
@@ -129,7 +129,7 @@ jobsRouter.post('/', async (c) => {
     const row = results[p.stmtIndex]?.results?.[0];
     if (!row) {
       // Lost a race: another request activated this job between our read and our write.
-      skipped.push({ migrationUserId: p.userId, reason: `${p.workload} job already in progress` });
+      skipped.push({ migrationUserId: p.userId, workload: p.workload, reason: `${p.workload} job already in progress` });
       continue;
     }
     const user = byId.get(p.userId)!;
@@ -148,10 +148,9 @@ jobsRouter.post('/', async (c) => {
 
   await dispatch(c, msgs);
 
-  if (skipped.length) console.warn('POST /api/jobs skipped some users:', JSON.stringify(skipped).slice(0, 2000));
-  // Client contract: POST /api/jobs → Job[] (the created jobs).
-  const created: Job[] = await jobsDb.getByIds(c.env.DB, msgs.map((m) => m.jobId));
-  return c.json(created, 201);
+  // Contract: POST /api/jobs → 201 CreateJobsResponse (created jobs + what was skipped and why).
+  const res: CreateJobsResponse = { created: await jobsDb.getByIds(c.env.DB, msgs.map((m) => m.jobId)), skipped };
+  return c.json(res, 201);
 });
 
 /** GET /api/jobs — Migration Monitor list. */
@@ -197,7 +196,11 @@ async function redispatch(c: Context<AppEnv>, job: Job, dispatchSeq: number, pas
   ]);
 }
 
-/** POST /api/jobs/:id/retry — re-dispatch a job in a failure state. */
+/**
+ * POST /api/jobs/:id/retry — re-dispatch a failed or cancelled job. The checkpoint is kept, so the
+ * engine resumes where the job stopped; a job whose last pass was a delta pass is retried as a delta
+ * pass (a full-pass message would skip every folder the full pass already finished).
+ */
 jobsRouter.post('/:id/retry', async (c) => {
   const id = c.req.param('id');
   const job = await jobsDb.getById(c.env.DB, id);
@@ -207,9 +210,15 @@ jobsRouter.post('/:id/retry', async (c) => {
   if (!r.ok) transitionError(r, 'retry');
   billUsage(c.executionCtx, c.env, { d1Writes: 1 });
 
-  await redispatch(c, job, r.dispatchSeq!, 'full');
+  await redispatch(c, job, r.dispatchSeq!, r.pass ?? 'full');
 
-  await audit(c.env.DB, c.get('session').actorUpn, 'job_retry', job.sourceEmail, `${job.workload} (was ${job.status})`);
+  await audit(
+    c.env.DB,
+    c.get('session').actorUpn,
+    'job_retry',
+    job.sourceEmail,
+    `${job.workload} ${r.pass ?? 'full'} pass (was ${job.status})`,
+  );
   billUsage(c.executionCtx, c.env, { d1Writes: 1 });
   return c.json({ ok: true });
 });

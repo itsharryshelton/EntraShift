@@ -32,7 +32,7 @@ from .fakes import (
 pytestmark = pytest.mark.usefixtures("fast_waits")
 
 
-def _message(job: dict[str, Any], pass_: str = "full") -> dict[str, Any]:
+def _message(job: dict[str, Any], pass_: str = "full", seq: int = 1) -> dict[str, Any]:
     return {
         "jobId": job["id"],
         "migrationUserId": job["migrationUserId"],
@@ -41,7 +41,7 @@ def _message(job: dict[str, Any], pass_: str = "full") -> dict[str, Any]:
         "targetUpn": job["targetUpn"],
         "includeArchive": False,
         "pass": pass_,
-        "dispatchSeq": 1,
+        "dispatchSeq": seq,
     }
 
 
@@ -77,8 +77,8 @@ class World:
             graph_transport=httpx.MockTransport(self.router),
         )
 
-    async def tick(self, pass_: str = "full", attempts: int = 1) -> None:
-        self.queue.enqueue(_message(self.job, pass_), attempts=attempts)
+    async def tick(self, pass_: str = "full", attempts: int = 1, seq: int = 1) -> None:
+        self.queue.enqueue(_message(self.job, pass_, seq), attempts=attempts)
         if self.worker._graph is None:
             assert await self.worker._startup()
         await self.worker._tick()
@@ -154,6 +154,54 @@ async def test_full_message_superseded_by_delta_is_acked(tmp_path: Any) -> None:
     assert w.queue.acks == ["lease-1"] and w.api.status_updates == []
 
 
+async def test_redelivered_message_older_than_dispatch_seq_is_acked_without_work(
+    tmp_path: Any,
+) -> None:
+    # The job was retried (dispatchSeq 2) after this seq-1 message was sent.
+    w = World(tmp_path, status="queued", dispatchSeq=2)
+    try:
+        await w.tick(seq=1)
+    finally:
+        await w.close()
+    assert w.queue.acks == ["lease-1"]
+    assert w.api.status_updates == [] and w.api.progress == []
+    assert w.router.log == []
+
+
+async def test_message_matching_dispatch_seq_runs(tmp_path: Any) -> None:
+    w = World(tmp_path, status="queued", dispatchSeq=2)
+    try:
+        await w.tick(seq=2)
+    finally:
+        await w.close()
+    assert w.api.statuses()[-1] == "completed"
+    assert w.queue.acks == ["lease-1"]
+
+
+async def test_run_superseded_by_a_newer_dispatch_stops_and_leaves_the_job(
+    tmp_path: Any,
+) -> None:
+    # Cancel + retry landed before this run noticed the cancel: the job is
+    # queued again under dispatchSeq 2. The seq-1 run must stop, must not
+    # overwrite the status, and must ack its own message.
+    w = World(tmp_path)
+    for i in range(10):
+        w.drive.add_file(f"x{i}", f"x{i}.txt", b"x")
+
+    def redispatch_on_first_check(method: str, path: str) -> None:
+        if method == "GET" and path == "/api/vm/jobs/job-1" and w.router.count("PUT", ":/content"):
+            w.api.jobs["job-1"].update(status="queued", dispatchSeq=2)
+
+    w.api.on_request = redispatch_on_first_check
+    try:
+        await w.tick(seq=1)
+    finally:
+        await w.close()
+    assert w.api.jobs["job-1"]["status"] == "queued"
+    assert "completed" not in w.api.statuses()
+    assert w.queue.acks == ["lease-1"] and w.queue.retries == []
+
+
 async def test_deleted_job_message_is_acked(tmp_path: Any) -> None:
     w = World(tmp_path)
     del w.api.jobs["job-1"]
@@ -192,15 +240,37 @@ async def test_permission_revoked_is_terminal_with_distinct_status(tmp_path: Any
     assert w.queue.acks == ["lease-1"]
 
 
-async def test_token_error_maps_to_auth_expired(tmp_path: Any) -> None:
+async def test_rejected_credentials_fail_as_auth_expired_without_retry(tmp_path: Any) -> None:
     w = World(tmp_path)
-    w.api.token_error = {"code": "token_error", "message": "AADSTS7000222 secret expired"}
+    w.api.token_error = {
+        "code": "token_invalid_client",
+        "message": "Entra ID rejected the tenant app credentials",
+    }
     try:
         await w.tick()
     finally:
         await w.close()
     assert w.api.statuses() == ["auth_expired"]
+    update = w.api.status_updates[-1][1]
+    assert update["errorClass"] == "TenantCredentialsRejected"
+    assert "Rotate the client secret" in update["errorDetail"]
     assert w.queue.acks == ["lease-1"]
+    assert w.queue.retries == []
+    # 424 is not retried by the control-plane client: one token call only.
+    assert sum(1 for _, p in w.api.requests if p == "/api/vm/token") == 1
+
+
+async def test_transient_token_error_backs_off_and_requeues(tmp_path: Any) -> None:
+    w = World(tmp_path)
+    w.api.token_error = {"code": "token_error", "message": "identity provider unreachable"}
+    try:
+        await w.tick()
+    finally:
+        await w.close()
+    assert w.api.statuses() == ["backing_off"]
+    assert w.api.status_updates[-1][1]["errorClass"] == "ControlPlane:token_error"
+    assert w.queue.acks == []
+    assert w.queue.retries == [("lease-1", 300)]
 
 
 async def test_transient_graph_error_requeues_then_fails_after_attempts(tmp_path: Any) -> None:
@@ -264,6 +334,48 @@ async def test_cancellation_mid_job_is_respected(tmp_path: Any) -> None:
     assert w.api.jobs["job-1"]["status"] == "cancelled"
     assert "completed" not in w.api.statuses()
     assert w.queue.acks == ["lease-1"]
+
+
+async def test_retried_cancelled_job_resumes_from_checkpoint(tmp_path: Any) -> None:
+    # Cancel mid-job, then the engineer retries it: the control plane keeps the
+    # checkpoint and re-dispatches under dispatchSeq 2. The new run must resume
+    # (same run id / ledger scope) and not upload any file a second time.
+    w = World(tmp_path)
+    for i in range(10):
+        w.drive.add_file(f"x{i}", f"x{i}.txt", b"x")
+    total_files = 12
+
+    def cancel_after_some_uploads(method: str, path: str) -> None:
+        job = w.api.jobs["job-1"]
+        if (
+            method == "GET"
+            and path == "/api/vm/jobs/job-1"
+            and w.router.count("PUT", ":/content") >= 3
+            and job["status"] not in ("cancelled", "queued", "completed")
+        ):
+            job["status"] = "cancelled"
+
+    w.api.on_request = cancel_after_some_uploads
+    # Read the job back on every heartbeat (not only every 30 s) so the
+    # cancellation is seen mid-pass.
+    w.worker._control.progress_due = lambda _job_id: True  # type: ignore[method-assign]
+    try:
+        await w.tick(seq=1)
+        uploaded_first = w.router.count("PUT", ":/content")
+        assert w.api.jobs["job-1"]["status"] == "cancelled"
+        assert 0 < uploaded_first < total_files
+        run_id = w.api.jobs["job-1"]["checkpoint"]["cursor"]["run_id"]
+
+        # POST /api/jobs/:id/retry: queued again, seq bumped, checkpoint kept.
+        w.api.on_request = None
+        w.api.jobs["job-1"].update(status="queued", dispatchSeq=2)
+        await w.tick(seq=2)
+    finally:
+        await w.close()
+    assert w.api.statuses()[-1] == "completed"
+    assert w.api.jobs["job-1"]["checkpoint"]["cursor"]["run_id"] == run_id
+    assert w.router.count("PUT", ":/content") == total_files  # nothing uploaded twice
+    assert w.queue.acks == ["lease-1", "lease-2"]
 
 
 async def test_paused_engine_does_not_pull(tmp_path: Any) -> None:

@@ -5,10 +5,11 @@
  * usage). Job state is polled from the Worker (no websockets, SoW §1.1) at the
  * configured floor (EngineConfig.minPollIntervalSec, never below 30s).
  *
- * Throughput sparkline: the Worker does not yet expose a throughput time
- * series, so the card shows the real cumulative "data moved" figure and says
- * plainly that the trend is unavailable. `THROUGHPUT_SERIES` is the single
- * seam where a real series will plug into <Sparkline>.
+ * Throughput sparkline: GET /api/metrics/throughput returns a zero-filled
+ * series from the Worker's hourly rollup (24 h hourly, or 7 d in 6-hour
+ * buckets). It changes slowly, so it is refreshed at most every 5 minutes,
+ * piggybacking on the jobs poll (which already pauses in hidden tabs). The UI
+ * never synthesises points: with no data it says so.
  */
 import {
   Activity,
@@ -18,6 +19,7 @@ import {
   PlugZap,
   RefreshCw,
 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Card,
   PageHeader,
@@ -30,6 +32,7 @@ import {
   EmptyState,
   Freshness,
   WorkloadPill,
+  Segmented,
 } from '../components';
 import { useAsync } from '../lib/useAsync';
 import { usePoll, getPollIntervalMs } from '../lib/usePoll';
@@ -37,11 +40,12 @@ import {
   tenants as tenantsApi,
   jobs as jobsApi,
   budget as budgetApi,
+  metrics as metricsApi,
   describeError,
   type TenantSummary,
 } from '../lib/api';
 import { formatBytes, formatCount, formatRelative } from '../lib/format';
-import type { Job, FreeTierBudget, TenantRole } from '@shared/contracts';
+import type { Job, FreeTierBudget, TenantRole, ThroughputSeries, ThroughputWindow } from '@shared/contracts';
 
 export const ACTIVE_STATUSES = new Set<Job['status']>([
   'queued',
@@ -59,16 +63,27 @@ export const FAILURE_STATUSES = new Set<Job['status']>([
   'failed',
 ]);
 
-/**
- * Throughput time series for the sparkline. Null until the Worker exposes a
- * real series — the UI must never synthesise one.
- */
-const THROUGHPUT_SERIES: number[] | null = null;
+/** The throughput trend changes hourly: refresh it at most this often. */
+export const THROUGHPUT_REFRESH_MS = 5 * 60_000;
+
+const WINDOW_LABEL: Record<ThroughputWindow, string> = {
+  '24h': 'last 24 hours',
+  '7d': 'last 7 days',
+};
 
 export function Dashboard() {
   const tenantsState = useAsync<TenantSummary[]>((s) => tenantsApi.list(s), []);
   const budgetState = useAsync<FreeTierBudget>((s) => budgetApi.get(s), []);
   const jobsPoll = usePoll<Job[]>((s) => jobsApi.list(s));
+  const [trendWindow, setTrendWindow] = useState<ThroughputWindow>('24h');
+  const trend = useAsync<ThroughputSeries>((s) => metricsApi.throughput(trendWindow, s), [trendWindow]);
+  const trendLoadedAt = useRef(Date.now());
+  const reloadTrend = trend.reload;
+  useEffect(() => {
+    if (Date.now() - trendLoadedAt.current < THROUGHPUT_REFRESH_MS) return;
+    trendLoadedAt.current = Date.now();
+    reloadTrend();
+  }, [jobsPoll.settled, reloadTrend]);
 
   const jobs = jobsPoll.data ?? [];
   const jobsLoaded = jobsPoll.data !== null;
@@ -199,14 +214,17 @@ export function Dashboard() {
             {jobsLoaded ? (
               <>
                 <span className="metric__value">{formatBytes(bytesMoved)}</span>
-                {THROUGHPUT_SERIES ? (
-                  <Sparkline data={THROUGHPUT_SERIES} ariaLabel="Throughput trend" />
-                ) : (
-                  <span className="metric__sub">
-                    Cumulative across all jobs. A throughput trend is not available
-                    yet — the control plane does not record a time series.
-                  </span>
-                )}
+                <span className="metric__sub">Cumulative across all jobs.</span>
+                <ThroughputTrend
+                  window={trendWindow}
+                  onWindowChange={(w) => {
+                    trendLoadedAt.current = Date.now();
+                    setTrendWindow(w);
+                  }}
+                  series={trend.data}
+                  error={trend.error}
+                  onRetry={trend.reload}
+                />
               </>
             ) : (
               <MetricPlaceholder failed={Boolean(jobsPoll.error)} />
@@ -320,6 +338,70 @@ export function Dashboard() {
         Figures are read-only summaries from D1. Job state refreshes on the
         configured poll floor to respect Cloudflare Free Tier limits.
       </p>
+    </div>
+  );
+}
+
+/** Sparkline of bytes moved per bucket, with an honest empty / error state. */
+export function ThroughputTrend({
+  window,
+  onWindowChange,
+  series,
+  error,
+  onRetry,
+}: {
+  window: ThroughputWindow;
+  onWindowChange: (w: ThroughputWindow) => void;
+  series: ThroughputSeries | null;
+  error: unknown;
+  onRetry: () => void;
+}) {
+  // A stale series from the other window must not be shown under this label.
+  const current = series && series.window === window ? series : null;
+  const empty = current != null && current.totals.bytes === 0 && current.totals.items === 0;
+  const bucket = current?.bucketSeconds === 3600 ? 'hour' : '6 hours';
+  return (
+    <div className="stack gap-2" style={{ marginTop: 'var(--space-2)' }}>
+      <div className="row spread gap-2">
+        <span className="text-xs muted">Throughput</span>
+        <Segmented
+          label="Throughput window"
+          value={window}
+          options={[
+            { value: '24h', label: '24h' },
+            { value: '7d', label: '7d' },
+          ]}
+          onChange={onWindowChange}
+        />
+      </div>
+      {current ? (
+        empty ? (
+          <span className="metric__sub">No data moved in the {WINDOW_LABEL[window]}.</span>
+        ) : (
+          <>
+            <Sparkline
+              data={current.points.map((p) => p.bytes)}
+              ariaLabel={`Bytes migrated per ${bucket}, ${WINDOW_LABEL[window]}: ${formatBytes(current.totals.bytes)} in total`}
+            />
+            <span className="metric__sub">
+              {formatBytes(current.totals.bytes)} · {formatCount(current.totals.items)} item
+              {current.totals.items === 1 ? '' : 's'} in the {WINDOW_LABEL[window]}
+            </span>
+          </>
+        )
+      ) : error ? (
+        <span className="metric__sub row gap-2">
+          {describeError(error, 'The throughput trend is unavailable.')}
+          <Button variant="ghost" size="sm" onClick={onRetry}>
+            Retry
+          </Button>
+        </span>
+      ) : (
+        <>
+          <span className="sr-only">Loading throughput…</span>
+          <div className="skeleton" style={{ height: 48 }} aria-hidden="true" />
+        </>
+      )}
     </div>
   );
 }

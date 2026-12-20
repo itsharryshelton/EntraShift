@@ -230,18 +230,32 @@ describe('endpoint bindings', () => {
     expect((init.headers as Record<string, string>)['Content-Type']).toMatch(/^text\/csv/);
   });
 
-  it('downloads the one-time password CSV as a Blob with acknowledge=true', async () => {
-    fetchMock.mockResolvedValueOnce(
-      new Response('TargetUpn,TemporaryPassword\n', { status: 200, headers: { 'content-type': 'text/csv' } }),
-    );
+  it('downloads the one-time password CSV as a Blob via POST with the CSRF token', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(ME))
+      .mockResolvedValueOnce(
+        new Response('TargetUpn,TemporaryPassword\n', { status: 200, headers: { 'content-type': 'text/csv' } }),
+      );
     const blob = await provisioning.downloadPasswords(true);
     expect(blob).toBeInstanceOf(Blob);
-    expect(calls()[0]![0]).toBe('/api/passwords/download?acknowledge=true');
-    expect(headersOf(0).Accept).toBe('text/csv');
+    const [path, init] = calls()[1]!;
+    expect(path).toBe('/api/passwords/download');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({ acknowledge: true });
+    expect(headersOf(1).Accept).toBe('text/csv');
+    expect(headersOf(1)['X-CSRF-Token']).toBe(ME.csrfToken);
+  });
+
+  it('reads how many credentials are pending (GET /api/passwords)', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ pending: 3 }));
+    expect(await provisioning.pending()).toEqual({ pending: 3 });
+    expect(calls()[0]![0]).toBe('/api/passwords');
   });
 
   it('surfaces a not_found envelope from the password download', async () => {
-    fetchMock.mockResolvedValueOnce(errorResponse(404, 'not_found', 'No temporary passwords are pending download'));
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(ME))
+      .mockResolvedValueOnce(errorResponse(404, 'not_found', 'No temporary passwords are pending download'));
     const err = (await provisioning.downloadPasswords(true).catch((e) => e)) as ApiError;
     expect(err.code).toBe('not_found');
   });

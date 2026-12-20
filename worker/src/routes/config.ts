@@ -15,23 +15,14 @@ import { billUsage, getEngineConfig } from '../lib/budget';
 import { audit } from '../lib/audit';
 import { readJsonObject } from '../lib/validate';
 import { getAllConfigCached, num, setConfigValues } from '../db/config';
-import { MIN_AUDIT_RETENTION_DAYS } from '../scheduled';
+import { CONFIG_BOUNDS } from '@shared/contracts';
 
 export const configRouter = new Hono<AppEnv>();
 
-// Numeric tunables the UI may change, with sane bounds (exchangeExportBatchSize is capped at the
-// Graph hard limit of 20).
-export const NUMERIC_KEYS: Record<string, { min: number; max: number; integer: boolean }> = {
-  minPollIntervalSec: { min: 30, max: 3600, integer: true }, // never below the 30s floor
-  perMailboxConcurrency: { min: 1, max: 10, integer: true },
-  perTenantConcurrency: { min: 1, max: 20, integer: true },
-  exchangeExportBatchSize: { min: 1, max: 20, integer: true },
-  onedriveUploadSessionThresholdBytes: { min: 1_048_576, max: 268_435_456, integer: true },
-  itemMaxRetries: { min: 0, max: 20, integer: true },
-  // Lowering retention deletes audit evidence at the next daily prune: keep a hard floor.
-  auditRetentionDays: { min: MIN_AUDIT_RETENTION_DAYS, max: 365, integer: true },
-  budgetSoftFraction: { min: 0.5, max: 0.99, integer: false },
-};
+// Numeric tunables the UI may change, with bounds shared with the Settings screen
+// (shared/contracts.ts). auditRetentionDays has a hard floor: lowering it deletes audit evidence
+// at the next daily prune.
+export const NUMERIC_KEYS: Record<string, { min: number; max: number; integer: boolean }> = CONFIG_BOUNDS;
 
 async function view(c: Context<AppEnv>) {
   const engine = await getEngineConfig(c.env);

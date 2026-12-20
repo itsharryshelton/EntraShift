@@ -13,8 +13,8 @@
  * deliberately EXCLUDED in favour of the narrower User.ReadWrite.All.
  */
 
-import type { TenantRole } from '@shared/contracts';
-import { err } from '../lib/errors';
+import type { TenantConnectionTest, TenantRole } from '@shared/contracts';
+import { ApiError, err } from '../lib/errors';
 import { decodeJwt } from '../lib/jwt';
 import { isTenantIdentifier } from '../lib/validate';
 
@@ -38,7 +38,32 @@ export interface AppToken {
   expiresAt: string; // ISO-8601 UTC
 }
 
-/** Client-credentials token acquisition. Plaintext secret used transiently, never stored/logged. */
+/** What the engineer must do about the stored credentials. */
+const ROTATE_HINT = 'Rotate the client secret in Tenant Connections (or check the tenant and client IDs).';
+
+/**
+ * AADSTS codes that mean "these stored credentials will never work" rather than "try again":
+ * wrong/expired secret (7000215, 7000222), app not found in the tenant (700016), app disabled
+ * (7000112), unknown or invalid tenant (90002, 900023).
+ */
+const BAD_CREDENTIAL_AADSTS = /\bAADSTS(7000215|7000222|700016|7000112|90002|900023)\b/;
+
+/**
+ * True when Entra's token-endpoint error means the app credentials themselves are bad, so
+ * retrying is pointless until the secret (or tenant/client id) is changed.
+ */
+export function isInvalidClientError(error: string | undefined, description: string | undefined): boolean {
+  if (error === 'invalid_client' || error === 'unauthorized_client') return true;
+  return BAD_CREDENTIAL_AADSTS.test(description ?? '');
+}
+
+/**
+ * Client-credentials token acquisition. Plaintext secret used transiently, never stored/logged.
+ *
+ * Throws `token_invalid_client` (424) when Entra rejects the credentials (bad or expired secret,
+ * unknown app or tenant) and `token_error` (502) for transient failures (Entra unreachable, 5xx,
+ * throttling, malformed responses) that are worth retrying.
+ */
 export async function acquireAppToken(
   tenantId: string,
   clientId: string,
@@ -46,7 +71,9 @@ export async function acquireAppToken(
   scope: string = DEFAULT_SCOPE,
 ): Promise<AppToken> {
   // tenantId lands in the token URL path: refuse anything that is not a GUID / domain.
-  if (!isTenantIdentifier(tenantId)) throw err.token('Graph client-credentials token acquisition failed', 'invalid tenant id');
+  if (!isTenantIdentifier(tenantId)) {
+    throw err.tokenInvalidClient('Tenant app credentials were rejected', `invalid tenant id. ${ROTATE_HINT}`);
+  }
   const body = new URLSearchParams({
     client_id: clientId,
     client_secret: clientSecret,
@@ -73,6 +100,12 @@ export async function acquireAppToken(
     // AADSTS error text names the failing tenant/app and reason (e.g. expired secret); it never
     // contains the secret itself. First line only, bounded.
     const detail = (json.error_description ?? json.error ?? `HTTP ${res.status}`).split(/\r?\n/)[0]!.slice(0, 300);
+    if (res.status < 500 && isInvalidClientError(json.error, json.error_description)) {
+      throw err.tokenInvalidClient(
+        'Entra ID rejected the tenant app credentials (wrong or expired client secret, or unknown app/tenant)',
+        `${detail} — ${ROTATE_HINT}`,
+      );
+    }
     throw err.token('Graph client-credentials token acquisition failed', detail);
   }
   const expiresIn = Number.isFinite(json.expires_in) ? Number(json.expires_in) : 3600;
@@ -91,13 +124,7 @@ export function grantedRoles(accessToken: string): string[] {
   }
 }
 
-export interface ConnectionTestResult {
-  tokenAcquired: boolean;
-  tenantId: string;
-  scopes: Array<{ scope: string; granted: boolean }>;
-  missingConsents: string[];
-  error?: string;
-}
+export type ConnectionTestResult = TenantConnectionTest;
 
 /**
  * Acquire an app-only token and report per-scope pass/fail + missing admin consents, by inspecting
@@ -117,14 +144,17 @@ export async function testConnection(
     const missingConsents = scopes.filter((s) => !s.granted).map((s) => s.scope);
     return { tokenAcquired: true, tenantId, scopes, missingConsents };
   } catch (e) {
-    // Token itself failed (bad secret, wrong tenant/client, or no consent at all).
-    const detail = e instanceof Error ? e.message : 'unknown error';
+    // Token itself failed: bad credentials (rotate the secret) or a transient Entra problem.
+    const invalidClient = e instanceof ApiError && e.code === 'token_invalid_client';
+    const message =
+      e instanceof ApiError ? (e.detail ? `${e.message}: ${e.detail}` : e.message) : 'Token acquisition failed';
     return {
       tokenAcquired: false,
       tenantId,
       scopes: required.map((scope) => ({ scope, granted: false })),
       missingConsents: required,
-      error: detail,
+      errorCode: invalidClient ? 'token_invalid_client' : 'token_error',
+      message: message.slice(0, 500),
     };
   }
 }
@@ -294,54 +324,4 @@ export async function getDefaultDomain(accessToken: string): Promise<string | nu
   );
   const d = (data.value ?? []).find((x) => x.isDefault && x.isVerified !== false);
   return d?.id ?? null;
-}
-
-export interface ProvisionInput {
-  userPrincipalName: string;
-  displayName: string;
-  givenName: string | null;
-  surname: string | null;
-  mailNickname: string;
-  password: string;
-}
-
-/**
- * Create a destination user (User.ReadWrite.All) with a forced password change at next sign-in.
- * The random temp password is supplied by the caller (generated + envelope-encrypted upstream).
- */
-export async function provisionUser(accessToken: string, input: ProvisionInput): Promise<{ id: string; userPrincipalName: string }> {
-  const res = await fetch(`${GRAPH}/users`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      accountEnabled: true,
-      displayName: input.displayName,
-      givenName: input.givenName,
-      surname: input.surname,
-      mailNickname: input.mailNickname,
-      userPrincipalName: input.userPrincipalName,
-      passwordProfile: { password: input.password, forceChangePasswordNextSignIn: true },
-    }),
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw err.graph(`Provisioning ${input.userPrincipalName} failed (${res.status})`, text.slice(0, 500));
-  }
-  const json = (await res.json()) as { id: string; userPrincipalName: string };
-  return { id: json.id, userPrincipalName: json.userPrincipalName };
-}
-
-/**
- * Trigger OneDrive personal-site pre-provisioning. Reading the user's drive root causes SharePoint
- * to provision the site for a licensed user. Best-effort: a not-yet-licensed user returns an error
- * we swallow (the engine retries later). For guaranteed pre-provisioning use the
- * SharePoint Admin `SPHostedSharePointSitesRequest` endpoint — documented in the deployment guide.
- */
-export async function preProvisionOneDrive(accessToken: string, userId: string): Promise<boolean> {
-  try {
-    await graphGet(accessToken, `${GRAPH}/users/${encodeURIComponent(userId)}/drive/root`);
-    return true;
-  } catch {
-    return false;
-  }
 }

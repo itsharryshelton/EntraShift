@@ -61,7 +61,7 @@ function graphBatchMock(fm: FetchMock, created: Array<Record<string, any>>) {
   });
 }
 
-describe('POST /api/provision → GET /api/passwords/download', () => {
+describe('POST /api/provision → POST /api/passwords/download', () => {
   it('provisions via Graph $batch, stores AAD-bound ciphertext, and the CSV is one-time', async () => {
     const e = testEnv();
     const s = await login(e);
@@ -104,9 +104,13 @@ describe('POST /api/provision → GET /api/passwords/download', () => {
     expect((await json(await ui(e, s, 'GET', '/api/passwords'))).pending).toBe(1);
 
     // Acknowledge flag required.
-    expect((await ui(e, s, 'GET', '/api/passwords/download')).status).toBe(400);
+    expect((await ui(e, s, 'POST', '/api/passwords/download')).status).toBe(400);
+    expect((await ui(e, s, 'POST', '/api/passwords/download', { acknowledge: false })).status).toBe(400);
+    // The old side-effecting GET is gone (and must never purge anything).
+    expect((await ui(e, s, 'GET', '/api/passwords/download?acknowledge=true')).status).toBe(404);
+    expect((await json(await ui(e, s, 'GET', '/api/passwords'))).pending).toBe(1);
 
-    const dl = await ui(e, s, 'GET', '/api/passwords/download?acknowledge=true');
+    const dl = await ui(e, s, 'POST', '/api/passwords/download', { acknowledge: true });
     expect(dl.status).toBe(200);
     expect(dl.headers.get('cache-control')).toMatch(/no-store/);
     expect(dl.headers.get('content-disposition')).toMatch(/attachment/);
@@ -118,7 +122,7 @@ describe('POST /api/provision → GET /api/passwords/download', () => {
     const after = await e.DB.prepare('SELECT password_ciphertext, password_iv, downloaded_at FROM provisioned_credentials').first<Record<string, string>>();
     expect(after).toMatchObject({ password_ciphertext: '', password_iv: '' });
     expect(after!.downloaded_at).toBeTruthy();
-    expect((await ui(e, s, 'GET', '/api/passwords/download?acknowledge=true')).status).toBe(404);
+    expect((await ui(e, s, 'POST', '/api/passwords/download', { acknowledge: true })).status).toBe(404);
     expect(await auditActions(e)).toContain('password_csv_download');
     expect((await json(await ui(e, s, 'GET', '/api/passwords'))).pending).toBe(0);
   });
@@ -138,8 +142,8 @@ describe('POST /api/provision → GET /api/passwords/download', () => {
         .run();
     }
     const [a, b] = await Promise.all([
-      ui(e, s, 'GET', '/api/passwords/download?acknowledge=true'),
-      ui(e, s, 'GET', '/api/passwords/download?acknowledge=true'),
+      ui(e, s, 'POST', '/api/passwords/download', { acknowledge: true }),
+      ui(e, s, 'POST', '/api/passwords/download?acknowledge=true'),
     ]);
     const statuses = [a.status, b.status].sort();
     expect(statuses).toEqual([200, 404]);
@@ -148,11 +152,31 @@ describe('POST /api/provision → GET /api/passwords/download', () => {
     expect(rows.slice(1).map((r) => r[1])).toEqual(['pw-0', 'pw-1', 'pw-2']);
   });
 
-  it('refuses a cross-site download (state-changing GET) and checks an echoed CSRF token', async () => {
+  it('requires the CSRF token and a same-origin request, and refusals purge nothing', async () => {
     const e = testEnv();
     const s = await login(e);
-    expect((await ui(e, s, 'GET', '/api/passwords/download?acknowledge=true', undefined, { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
-    expect((await ui(e, s, 'GET', '/api/passwords/download?acknowledge=true', undefined, { 'x-csrf-token': 'wrong' })).status).toBe(403);
+    const u = await seedUser(e, { mappingStatus: 'provisioned' });
+    const id = crypto.randomUUID();
+    const { credentialAad } = await import('../src/lib/crypto');
+    const enc = await encryptSecret(e.MASTER_ENCRYPTION_KEY, 'pw', credentialAad({ id, migrationUserId: u, targetUpn: 'u@d.test' }));
+    await e.DB.prepare(
+      'INSERT INTO provisioned_credentials (id, migration_user_id, target_upn, password_ciphertext, password_iv, created_at) VALUES (?,?,?,?,?,?)',
+    )
+      .bind(id, u, 'u@d.test', enc.ciphertext, enc.iv, new Date().toISOString())
+      .run();
+    const ack = { acknowledge: true };
+    const cases: Array<Record<string, string>> = [
+      { 'x-csrf-token': '' }, // missing token
+      { 'x-csrf-token': 'wrong' },
+      { 'sec-fetch-site': 'cross-site' },
+      { origin: 'https://evil.example' },
+    ];
+    for (const headers of cases) {
+      const res = await ui(e, s, 'POST', '/api/passwords/download', ack, headers);
+      expect(res.status).toBe(403);
+      expect((await json(res)).error.code).toBe('csrf');
+    }
+    expect((await json(await ui(e, s, 'GET', '/api/passwords'))).pending).toBe(1);
   });
 
   it('does a constant number of Graph + D1 round trips for 40 users', async () => {
@@ -270,7 +294,9 @@ describe('/api/migration-users', () => {
     expect(res.status).toBe(200);
     const body = await json(res);
     expect(body.accepted).toBe(1);
-    expect(body.rejected).toEqual([{ line: 3, reason: expect.stringMatching(/Malformed SourceEmail/) }]);
+    expect(body.rejected).toEqual([
+      { line: 3, reason: expect.stringMatching(/Malformed SourceEmail/), raw: 'bad,,true,true,false' },
+    ]);
     expect(await auditActions(e)).toContain('csv_import');
   });
 
@@ -339,6 +365,37 @@ describe('/api/tenants', () => {
     expect(t!.status).toBe('error');
     expect(t!.last_tested_at).toBeTruthy();
     expect(await auditActions(e)).toContain('tenant_test');
+  });
+
+  it('connection test tells the engineer to rotate a rejected secret', async () => {
+    const e = testEnv();
+    const s = await login(e);
+    await connect(e, 'source');
+    const fm = mockFetch();
+    fm.on(`https://login.microsoftonline.com/${SRC_TID}/oauth2/v2.0/token`, () =>
+      jsonResponse({ error: 'invalid_client', error_description: 'AADSTS7000222: The provided client secret keys are expired.' }, 401),
+    );
+    const id = (await e.DB.prepare("SELECT id FROM tenants WHERE role='source'").first<{ id: string }>())!.id;
+    const res = await ui(e, s, 'POST', `/api/tenants/${id}/test`);
+    expect(res.status).toBe(200);
+    const r = await json(res);
+    expect(r.tokenAcquired).toBe(false);
+    expect(r.errorCode).toBe('token_invalid_client');
+    expect(r.message).toMatch(/AADSTS7000222/);
+    const row = await e.DB.prepare("SELECT detail FROM audit_log WHERE action = 'tenant_test'").first<{ detail: string }>();
+    expect(row!.detail).toMatch(/rotate the client secret/);
+  });
+
+  it('connection test reports a transient Entra failure as token_error', async () => {
+    const e = testEnv();
+    const s = await login(e);
+    await connect(e, 'source');
+    const fm = mockFetch();
+    fm.on(`https://login.microsoftonline.com/${SRC_TID}/oauth2/v2.0/token`, () => new Response('upstream down', { status: 503 }));
+    const id = (await e.DB.prepare("SELECT id FROM tenants WHERE role='source'").first<{ id: string }>())!.id;
+    const r = await json(await ui(e, s, 'POST', `/api/tenants/${id}/test`));
+    expect(r.tokenAcquired).toBe(false);
+    expect(r.errorCode).toBe('token_error');
   });
 
   it('rotation re-encrypts (no reveal) and disconnect removes the row; both audited', async () => {

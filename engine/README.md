@@ -104,13 +104,25 @@ Read the authoritative contracts before changing anything here:
 | paused (config `paused`, `budget_exhausted`) | `paused` | retry after `job_requeue_delay_sec` |
 | shutdown (SIGTERM) | none, job stays `running` | released at once (retry, delay 0) |
 | throttled (long `Retry-After`) | `backing_off` | retry after the `Retry-After` |
-| transient (network / 5xx / control plane down) | `backing_off`, `failed` after `job_max_transient_attempts` | retry later |
+| transient (network / 5xx / control plane down / `token_error`) | `backing_off`, `failed` after `job_max_transient_attempts` | retry later |
 | failed (`auth_expired`, `permission_revoked`, `quota_exceeded`, `failed`) | that status | ack |
+
+Graph tokens come from the Worker (`POST /api/vm/token`). A `token_invalid_client`
+answer (424: Entra rejected the tenant's client secret) fails the job at once as
+`auth_expired` with error class `TenantCredentialsRejected` and a "rotate the
+client secret" reason; retrying cannot help. A `token_error` (502: Entra
+unavailable or throttling) is transient and the job is re-queued.
 
 A message is acked only after its final status is stored in D1. If that write
 fails, the message is left for redelivery. Messages that cannot be parsed are
 delayed `queue_poison_retry_delay_sec` and dropped after
 `queue_poison_max_attempts`.
+
+A message whose `dispatchSeq` is lower than the job's current `dispatchSeq`
+is a stale redelivery (the job was retried, re-issued or given a delta pass
+since): it is acked without any work. If the job's `dispatchSeq` moves past the
+running message mid-job, the run stops like a cancellation and leaves the job
+to the newer message, which resumes from the checkpoint.
 
 Progress writes read the job first and stop the job if it was cancelled or
 deleted (the Worker's progress endpoint overwrites `status`, so this check is

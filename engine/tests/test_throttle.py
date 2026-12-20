@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import httpx
 import pytest
+
 from entrashift_engine.contracts import TenantRole, VmTokenResponse
 from entrashift_engine.graph.client import (
     GraphClient,

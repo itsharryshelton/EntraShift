@@ -11,7 +11,7 @@ vi.mock('../lib/api', async (orig) => ({
   ...(await orig<typeof import('../lib/api')>()),
   migrationUsers: { list: vi.fn(), add: vi.fn(), importCsv: vi.fn(), remove: vi.fn(), updateMapping: vi.fn() },
   jobs: { list: vi.fn(), create: vi.fn(), get: vi.fn(), cancel: vi.fn(), retry: vi.fn(), delta: vi.fn() },
-  provisioning: { provision: vi.fn(), downloadPasswords: vi.fn() },
+  provisioning: { provision: vi.fn(), downloadPasswords: vi.fn(), pending: vi.fn() },
 }));
 vi.mock('../lib/download', async (orig) => ({
   ...(await orig<typeof import('../lib/download')>()),
@@ -42,6 +42,7 @@ const JOB = { id: 'j1', migrationUserId: 'hasjob', status: 'completed' } as Job;
 beforeEach(() => {
   vi.mocked(migrationUsers.list).mockResolvedValue([MAPPED, HAS_JOB, NO_WORKLOAD, UNMAPPED]);
   vi.mocked(jobs.list).mockResolvedValue([JOB]);
+  vi.mocked(provisioning.pending).mockResolvedValue({ pending: 0 });
 });
 
 describe('readyToRun / pendingAutoCreate', () => {
@@ -99,7 +100,7 @@ describe('MappingProvisioning', () => {
 
   it('downloads temp credentials only after acknowledgement, as a Blob', async () => {
     const user = userEvent.setup();
-    sessionStorage.setItem('entrashift.credentialsPending', '1');
+    vi.mocked(provisioning.pending).mockResolvedValueOnce({ pending: 2 }).mockResolvedValue({ pending: 0 });
     const blob = new Blob(['TargetUpn,TemporaryPassword\n']);
     vi.mocked(provisioning.downloadPasswords).mockResolvedValue(blob);
     renderScreen(<MappingProvisioning />);
@@ -116,12 +117,13 @@ describe('MappingProvisioning', () => {
     await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(blob, expect.stringMatching(/\.csv$/)));
     expect(provisioning.downloadPasswords).toHaveBeenCalledWith(true);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    expect(sessionStorage.getItem('entrashift.credentialsPending')).toBeNull();
+    await waitFor(() => expect(screen.queryByText(/credentials pending one-time download/)).not.toBeInTheDocument());
+    expect(provisioning.pending).toHaveBeenCalledTimes(2); // re-checked with the Worker
   });
 
   it('resets the acknowledgement when the dialog is cancelled', async () => {
     const user = userEvent.setup();
-    sessionStorage.setItem('entrashift.credentialsPending', '1');
+    vi.mocked(provisioning.pending).mockResolvedValue({ pending: 1 });
     renderScreen(<MappingProvisioning />);
     await user.click(await screen.findByRole('button', { name: 'Download CSV' }));
     await user.click(screen.getByRole('checkbox', { name: /contains credentials/ }));
@@ -132,7 +134,7 @@ describe('MappingProvisioning', () => {
 
   it('clears the pending flag when the Worker says nothing is pending', async () => {
     const user = userEvent.setup();
-    sessionStorage.setItem('entrashift.credentialsPending', '1');
+    vi.mocked(provisioning.pending).mockResolvedValueOnce({ pending: 1 }).mockResolvedValue({ pending: 0 });
     vi.mocked(provisioning.downloadPasswords).mockRejectedValue(new ApiError('not_found', 'none', 404));
     renderScreen(<MappingProvisioning />);
     await user.click(await screen.findByRole('button', { name: 'Download CSV' }));
@@ -140,6 +142,20 @@ describe('MappingProvisioning', () => {
     await user.click(screen.getByRole('alertdialog').querySelector('button[type="submit"]')!);
     expect(await screen.findByText(/No temporary passwords are pending/)).toBeInTheDocument();
     expect(saveBlob).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText(/credentials pending one-time download/)).not.toBeInTheDocument());
+  });
+
+  it('shows the pending-credentials reminder from the Worker, not browser storage', async () => {
+    vi.mocked(provisioning.pending).mockResolvedValue({ pending: 4 });
+    renderScreen(<MappingProvisioning />);
+    expect(await screen.findByText(/credentials pending one-time download/)).toBeInTheDocument();
     expect(sessionStorage.getItem('entrashift.credentialsPending')).toBeNull();
+  });
+
+  it('shows no reminder when nothing is pending', async () => {
+    renderScreen(<MappingProvisioning />);
+    await screen.findByRole('button', { name: 'Map unmapped@src.test' });
+    await waitFor(() => expect(provisioning.pending).toHaveBeenCalled());
+    expect(screen.queryByText(/credentials pending one-time download/)).not.toBeInTheDocument();
   });
 });

@@ -51,7 +51,8 @@ No unauthenticated route exists except the sign-in redirect and OIDC callback.
 | :--- | :--- | :--- |
 | PATCH | `/api/migration-users/:id/mapping` | `{ targetEmail?, targetUpn?, mappingStatus }`. Resolves/validates target on destination primary domain. |
 | POST | `/api/provision` | `{ migrationUserIds }`. Worker provisions target users (`User.ReadWrite.All`), sets random temp password + force-change, triggers OneDrive pre-provisioning. |
-| GET | `/api/passwords/download` | **One-time** CSV of temp credentials. Requires acknowledge flag. Purges plaintext from D1 after download; audit-logged. |
+| GET | `/api/passwords` | `{ pending }` — number of temp credentials awaiting the one-time download. Drives the UI's "credentials pending" reminder. |
+| POST | `/api/passwords/download` | Body `{ "acknowledge": true }` (`?acknowledge=true` also accepted), CSRF token required. **One-time** `text/csv` of temp credentials (`TargetUpn,TemporaryPassword,ForceChangeAtNextSignIn`). The credentials are claimed and their ciphertext purged in one atomic D1 batch before the file is built, so concurrent requests cannot both receive them; audit-logged (`password_csv_download`). 400 without the acknowledgement; 404 `not_found` when nothing is pending. `Cache-Control: no-store`. |
 
 ### Jobs / migration control (Phase 4)
 | Method | Path | Notes |

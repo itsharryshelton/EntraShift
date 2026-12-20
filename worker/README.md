@@ -137,7 +137,7 @@ assertions, create sessions, and drive the UI API with the cookie + CSRF + same-
 - **CSRF** — every non-GET UI request needs the session's CSRF token (`X-CSRF-Token`, compared in
   constant time) **and** must be same-origin (`Sec-Fetch-Site` same-origin/none; `Origin`, if
   present, must equal the Worker's origin; `Origin: null` is refused). The password CSV download
-  (GET with a side effect) also enforces the same-origin check.
+  purges plaintext, so it is a `POST` and gets exactly these checks.
 - **Tenant secrets** — AES-256-GCM, format `v2:<base64>`, with AAD binding each ciphertext to its
   role, tenant id and client id (a row swapped between tenants will not decrypt). Pre-v2
   ciphertexts still decrypt and are re-encrypted on first use. Temporary passwords are bound to

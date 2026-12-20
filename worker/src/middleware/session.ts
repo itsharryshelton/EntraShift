@@ -6,7 +6,7 @@
  *  1. SameSite=Strict, `__Host-` prefixed session cookie (no cross-site sends, no subdomain
  *     cookie injection).
  *  2. Fetch-metadata: a browser request marked `Sec-Fetch-Site: cross-site|same-site` is refused for
- *     state-changing methods (and for the state-changing GET /api/passwords/download).
+ *     state-changing methods.
  *  3. Origin check: if a browser sends `Origin` on a state-changing request it must be this origin.
  *  4. The per-session CSRF token must be echoed in `X-CSRF-Token` (compared in constant time).
  */

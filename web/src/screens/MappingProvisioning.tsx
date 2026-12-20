@@ -71,27 +71,6 @@ const MAP_BADGE: Record<MappingStatus, { label: string; variant: 'neutral' | 'su
 type StatusFilter = 'all' | MappingStatus;
 const STATUS_FILTERS: StatusFilter[] = ['all', 'unmapped', 'mapped', 'auto_create', 'provisioned', 'invalid'];
 
-/**
- * Credentials-pending is only known from the provision response, so it is
- * remembered for the browser session (a boolean — never the credentials).
- */
-const PENDING_KEY = 'entrashift.credentialsPending';
-function readPending(): boolean {
-  try {
-    return sessionStorage.getItem(PENDING_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-function writePending(v: boolean): void {
-  try {
-    if (v) sessionStorage.setItem(PENDING_KEY, '1');
-    else sessionStorage.removeItem(PENDING_KEY);
-  } catch {
-    /* storage blocked: the banner just won't survive a reload */
-  }
-}
-
 const TERMINAL = new Set<Job['status']>(TERMINAL_STATUSES);
 
 /** Users eligible for POST /api/jobs: mapped, a workload chosen, no existing job. */
@@ -124,7 +103,10 @@ export function MappingProvisioning() {
   const [provisioningBusy, setProvisioningBusy] = useState(false);
   const [provisionFailures, setProvisionFailures] = useState<Array<{ email: string; reason: string }>>([]);
   const [pwModalOpen, setPwModalOpen] = useState(false);
-  const [credentialsPending, setCredentialsPendingState] = useState(readPending);
+  // Server-driven (GET /api/passwords): survives reloads and other browsers,
+  // and clears once anyone has downloaded the CSV.
+  const pendingState = useAsync((s) => provisioning.pending(s), []);
+  const credentialsPending = (pendingState.data?.pending ?? 0) > 0;
   const [confirmStart, setConfirmStart] = useState(false);
   const [starting, setStarting] = useState(false);
   const [pendingRows, setPendingRows] = useState<Set<string>>(new Set());
@@ -132,9 +114,10 @@ export function MappingProvisioning() {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
 
+  /** Optimistically show/clear the reminder, then confirm with the Worker. */
   const setCredentialsPending = (v: boolean) => {
-    writePending(v);
-    setCredentialsPendingState(v);
+    pendingState.setData((prev) => ({ pending: v ? Math.max(prev?.pending ?? 0, 1) : 0 }));
+    pendingState.reload();
   };
 
   const rows = usersState.data ?? [];

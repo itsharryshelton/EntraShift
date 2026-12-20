@@ -504,20 +504,30 @@ export interface ProvisionResult {
   credentialsPending: boolean;
 }
 
+/** GET /api/passwords */
+export interface PasswordsPending {
+  pending: number;
+}
+
 export const provisioning = {
   provision: (migrationUserIds: string[]) =>
     request<ProvisionResult>('/api/provision', {
       method: 'POST',
       body: { migrationUserIds },
     }),
+  /** GET /api/passwords — how many temp credentials await the one-time download. */
+  pending: (signal?: AbortSignal) => request<PasswordsPending>('/api/passwords', { signal }),
   /**
-   * One-time temp-password CSV (§7.4). Requires the acknowledge flag; the
-   * Worker purges plaintext from D1 as it serves the file. Returned as a Blob
-   * and handed straight to the download manager, so the credentials never
-   * become a JS string, React state, or the DOM.
+   * One-time temp-password CSV (§7.4): POST /api/passwords/download with
+   * `{ acknowledge: true }` (+ the CSRF token, as for every write). The Worker
+   * purges the plaintext from D1 as it serves the file. Returned as a Blob and
+   * handed straight to the download manager, so the credentials never become a
+   * JS string, React state, or the DOM.
    */
   downloadPasswords: async (acknowledge: true, signal?: AbortSignal): Promise<Blob> => {
-    const res = await send(`/api/passwords/download?acknowledge=${String(acknowledge)}`, {
+    const res = await send('/api/passwords/download', {
+      method: 'POST',
+      body: { acknowledge },
       accept: 'text/csv',
       signal,
     });

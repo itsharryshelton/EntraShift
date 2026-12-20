@@ -1,28 +1,25 @@
 /**
- * Screen 4 — User Discovery & Selection (branding §8.4, SoW Phase 2).
+ * Screen 4 — User Discovery (branding §8.4, SoW Phase 2).
  *
  * Live source-tenant directory discovery (Graph User.Read.All, Worker-side and
- * paginated), a hybrid spreadsheet/dashboard grid (§5.2) with per-user workload
- * pill toggles, and CSV bulk import with a line-level validation error table.
+ * paginated), a hybrid spreadsheet/dashboard grid (§5.2), and CSV bulk import
+ * with a line-level validation error table.
+ *
+ * Selection: the bulk bar (shown while users are selected) holds the workload
+ * choice for every selected user and the "Add N to queue" action. A row's own
+ * workload pills override the bulk choice for that user (see
+ * ./userDiscovery/selection.ts).
  *
  * Correctness notes:
  *  - Selections remember the discovered user record, so users picked before a
  *    new search are still added correctly (the grid only holds the current page).
  *  - Every directory request carries a generation number; responses from a
  *    superseded search or "Load more" are discarded, so pages never mix.
+ *  - "Load more" pages are de-duplicated by user id.
  *  - Users already in the migration queue are marked and can't be re-selected.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Users,
-  Search,
-  Upload,
-  UserPlus,
-  FileWarning,
-  ArrowRight,
-  X,
-  CheckCircle2,
-} from 'lucide-react';
+import { Users, Search, Upload, UserPlus, ArrowRight, X, CheckCircle2, UserX, RotateCcw } from 'lucide-react';
 import {
   Card,
   PageHeader,
@@ -33,8 +30,8 @@ import {
   WorkloadPill,
   Badge,
   Banner,
-  Modal,
   EmptyState,
+  Icon,
   useToast,
   type Column,
 } from '../components';
@@ -45,41 +42,26 @@ import {
   describeError,
   isAbortError,
   type DiscoveredUser,
-  type ImportResult,
 } from '../lib/api';
+import { formatCount } from '../lib/format';
 import { useQueryState } from '../lib/useQueryState';
-import type { MigrationUser } from '@shared/contracts';
+import {
+  DEFAULT_BULK,
+  effectiveWorkloads,
+  hasOverrides,
+  resolveSelection,
+  selectionToPayload,
+  setBulkWorkload,
+  toggleRowWorkload,
+  type Picked,
+  type WorkloadKey,
+  type Workloads,
+} from './userDiscovery/selection';
+import { CsvImportModal } from './userDiscovery/CsvImportModal';
+import './UserDiscovery.css';
 
-export interface Selection {
-  user: DiscoveredUser;
-  exchange: boolean;
-  onedrive: boolean;
-  archive: boolean;
-}
-
-/** Build the POST /api/migration-users payload from the current selection. */
-export function selectionToPayload(
-  selection: Record<string, Selection>,
-): Array<Partial<MigrationUser>> {
-  return Object.values(selection)
-    .filter((s) => s.exchange || s.onedrive)
-    .map((s) => ({
-      sourceEmail: s.user.userPrincipalName,
-      migrateExchange: s.exchange,
-      migrateOneDrive: s.onedrive,
-      includeArchive: s.exchange && s.archive,
-      autoCreateTarget: false,
-      mappingStatus: 'unmapped',
-    }));
-}
-
-const CSV_TEMPLATE =
-  'SourceEmail,TargetEmail,MigrateExchange,MigrateOneDrive,AutoCreateTarget\n' +
-  'userA@source.com,userA@dest.com,true,true,false\n' +
-  'userB@source.com,,true,false,true';
-
-/** The Worker refuses CSV bodies over 1 MB (and more than 1000 rows). */
-const MAX_CSV_BYTES = 1024 * 1024;
+export { selectionToPayload } from './userDiscovery/selection';
+export type { Selection } from './userDiscovery/selection';
 
 export function UserDiscovery() {
   const toast = useToast();
@@ -92,7 +74,8 @@ export function UserDiscovery() {
   const [loadError, setLoadError] = useState<{ title: string; message: string; noTenant: boolean } | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
 
-  const [selection, setSelection] = useState<Record<string, Selection>>({});
+  const [picked, setPicked] = useState<Record<string, Picked>>({});
+  const [bulk, setBulk] = useState<Workloads>(DEFAULT_BULK);
   const [adding, setAdding] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [queued, setQueued] = useState<Set<string> | null>(null);
@@ -190,29 +173,32 @@ export function UserDiscovery() {
     [queued],
   );
 
-  const setWorkload = (u: DiscoveredUser, key: 'exchange' | 'onedrive' | 'archive') =>
-    setSelection((prev) => {
-      const cur = prev[u.id] ?? { user: u, exchange: false, onedrive: false, archive: false };
-      const next: Selection = { ...cur, user: u, [key]: !cur[key] };
-      // Archive only applies to Exchange.
-      if (key === 'exchange' && !next.exchange) next.archive = false;
-      const copy = { ...prev };
-      if (!next.exchange && !next.onedrive) delete copy[u.id];
-      else copy[u.id] = next;
-      return copy;
-    });
+  const toggleRow = (u: DiscoveredUser, key: WorkloadKey) =>
+    setPicked((prev) => toggleRowWorkload(prev, bulk, u, key));
 
-  const selectedKeys = useMemo(() => new Set(Object.keys(selection)), [selection]);
+  const resetRow = (id: string) =>
+    setPicked((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id]!, overrides: {} } } : prev));
+
+  const toggleBulk = (key: WorkloadKey) => {
+    const next = setBulkWorkload(picked, bulk, key, !bulk[key]);
+    setPicked(next.picked);
+    setBulk(next.bulk);
+  };
+
+  const selection = useMemo(() => resolveSelection(picked, bulk), [picked, bulk]);
+  const payload = useMemo(() => selectionToPayload(selection), [selection]);
+  const selectedKeys = useMemo(() => new Set(Object.keys(picked)), [picked]);
   const selectedCount = selectedKeys.size;
+  const withoutWorkload = selectedCount - payload.length;
   const hiddenSelected = useMemo(() => {
     const visible = new Set(users.map((u) => u.id));
-    return Object.keys(selection).filter((id) => !visible.has(id)).length;
-  }, [selection, users]);
+    return Object.keys(picked).filter((id) => !visible.has(id)).length;
+  }, [picked, users]);
 
-  /** Grid checkbox / select-all: selecting turns both workloads on. */
+  /** Grid checkbox / select-all: a newly selected row follows the bulk choice. */
   const onSelectionChange = (next: Set<string>) =>
-    setSelection((prev) => {
-      const copy: Record<string, Selection> = {};
+    setPicked((prev) => {
+      const copy: Record<string, Picked> = {};
       for (const id of next) {
         const existing = prev[id];
         if (existing) {
@@ -220,13 +206,17 @@ export function UserDiscovery() {
           continue;
         }
         const user = users.find((u) => u.id === id);
-        if (user) copy[id] = { user, exchange: true, onedrive: true, archive: false };
+        if (user) copy[id] = { user, overrides: {} };
       }
       return copy;
     });
 
+  const clearSelection = () => {
+    setPicked({});
+    setBulk(DEFAULT_BULK);
+  };
+
   const addSelected = async () => {
-    const payload = selectionToPayload(selection);
     if (payload.length === 0) return;
     setAdding(true);
     try {
@@ -234,7 +224,7 @@ export function UserDiscovery() {
       toast.success(
         `${payload.length} user${payload.length === 1 ? '' : 's'} added to the migration queue.`,
       );
-      setSelection({});
+      clearSelection();
       refreshQueue();
     } catch (e) {
       toast.error(describeError(e, 'Could not add users.'), 'Users not added');
@@ -250,62 +240,79 @@ export function UserDiscovery() {
       sortValue: (u) => u.displayName,
       cell: (u) => (
         <div className="stack">
-          <span style={{ fontWeight: 500 }}>{u.displayName}</span>
-          <span className="text-xs muted mono">{u.userPrincipalName}</span>
+          <span className="ud-name">{u.displayName}</span>
+          <span className="ud-email">{u.userPrincipalName}</span>
         </div>
       ),
     },
     {
       key: 'status',
-      header: 'Account',
-      sortValue: (u) => (u.accountEnabled ? 0 : 1),
-      cell: (u) => (
-        <div className="row gap-2 wrap">
-          {u.accountEnabled ? (
-            <Badge variant="success">Enabled</Badge>
-          ) : (
-            <Badge variant="neutral">Disabled</Badge>
-          )}
-          {isQueued(u) && (
-            <Badge variant="info" icon={CheckCircle2}>
-              In queue
-            </Badge>
-          )}
-        </div>
-      ),
+      header: 'Status',
+      sortValue: (u) => (isQueued(u) ? 2 : u.accountEnabled ? 0 : 1),
+      cell: (u) => {
+        const inQueue = isQueued(u);
+        if (u.accountEnabled && !inQueue) return null;
+        return (
+          <div className="row gap-2 wrap">
+            {!u.accountEnabled && (
+              <Badge variant="neutral" icon={UserX}>
+                Disabled
+              </Badge>
+            )}
+            {inQueue && (
+              <Badge variant="neutral" icon={CheckCircle2}>
+                In queue
+              </Badge>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'workloads',
       header: 'Workloads',
       cell: (u) => {
-        const s = selection[u.id];
+        const p = picked[u.id];
         const disabled = isQueued(u);
+        const w = p ? effectiveWorkloads(bulk, p.overrides) : { exchange: false, onedrive: false, archive: false };
+        const custom = hasOverrides(p);
         return (
           <div className="row gap-2 wrap" role="group" aria-label={`Workloads for ${u.userPrincipalName}`}>
             <WorkloadPill
               workload="exchange"
-              active={Boolean(s?.exchange)}
+              active={w.exchange}
               disabled={disabled}
-              onToggle={() => setWorkload(u, 'exchange')}
+              onToggle={() => toggleRow(u, 'exchange')}
             />
             <WorkloadPill
               workload="onedrive"
-              active={Boolean(s?.onedrive)}
+              active={w.onedrive}
               disabled={disabled}
-              onToggle={() => setWorkload(u, 'onedrive')}
+              onToggle={() => toggleRow(u, 'onedrive')}
             />
-            <label
-              className="checkbox-row text-xs"
-              style={{ opacity: s?.exchange ? 1 : 0.5 }}
-            >
+            <label className="checkbox-row ud-archive" data-off={!w.exchange || undefined}>
               <input
                 type="checkbox"
-                checked={Boolean(s?.archive)}
-                disabled={!s?.exchange || disabled}
-                onChange={() => setWorkload(u, 'archive')}
+                checked={w.archive}
+                disabled={!w.exchange || disabled}
+                onChange={() => toggleRow(u, 'archive')}
               />
               Archive
             </label>
+            {custom && (
+              <span className="ud-custom">
+                <span>Custom</span>
+                <button
+                  type="button"
+                  className="icon-btn--bare ud-custom__reset"
+                  aria-label={`Use the bulk workload choice for ${u.userPrincipalName}`}
+                  title="Use the bulk choice"
+                  onClick={() => resetRow(u.id)}
+                >
+                  <Icon icon={RotateCcw} size={14} />
+                </button>
+              </span>
+            )}
           </div>
         );
       },
@@ -315,8 +322,8 @@ export function UserDiscovery() {
   return (
     <div className="section-gap">
       <PageHeader
-        title="User Discovery & Selection"
-        description="Discover live source-tenant users and choose workloads, or bulk-import a mapping CSV. Selected users move to the migration queue for mapping."
+        title="User Discovery"
+        description="Find users in the source tenant and choose what to migrate for each, or import a mapping CSV. Users you add go to the migration queue for mapping."
         actions={
           <>
             <Button variant="secondary" leftIcon={Upload} onClick={() => setImportOpen(true)}>
@@ -350,87 +357,115 @@ export function UserDiscovery() {
       )}
 
       <Card flush>
-        <div className="toolbar" style={{ padding: 'var(--space-4) var(--space-6) 0' }}>
-          <div style={{ width: 320, maxWidth: '100%' }} role="search">
+        <div className="toolbar ud-toolbar">
+          <search className="ud-search">
             <Input
               aria-label="Search users by name or UPN"
               type="search"
               placeholder="Search by name or UPN…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              data-page-search
             />
-          </div>
-          <div className="row gap-2 grow" style={{ justifyContent: 'flex-end' }}>
+          </search>
+          <div className="row gap-3 grow ud-toolbar__end">
+            {selectedCount === 0 && (
+              <span className="text-sm muted">Select users to add them to the migration queue.</span>
+            )}
             {queued && (
-              <Badge variant="info" icon={Users}>
-                {queued.size} in queue
+              <Badge variant="neutral" icon={Users}>
+                {formatCount(queued.size)} in queue
               </Badge>
             )}
-            <Button
-              variant="primary"
-              leftIcon={UserPlus}
-              disabled={selectedCount === 0}
-              loading={adding}
-              loadingLabel="Adding…"
-              onClick={() => void addSelected()}
-            >
-              {selectedCount ? `Add ${selectedCount} to queue` : 'Add to queue'}
-            </Button>
           </div>
         </div>
 
         {selectedCount > 0 && (
-          <div className="bulk-bar" role="status">
-            <span className="bulk-bar__count">
+          <div className="bulk-bar ud-bulk" role="region" aria-label="Selected users">
+            <span className="bulk-bar__count" role="status">
               {selectedCount} selected
               {hiddenSelected > 0 && ` (${hiddenSelected} not in the current results)`}
             </span>
-            <Button variant="ghost" size="sm" leftIcon={X} onClick={() => setSelection({})}>
-              Clear selection
-            </Button>
+            <div className="row gap-2 wrap" role="group" aria-label="Workloads for all selected users">
+              <span className="text-sm muted" aria-hidden="true">
+                Migrate
+              </span>
+              <WorkloadPill workload="exchange" active={bulk.exchange} onToggle={() => toggleBulk('exchange')} />
+              <WorkloadPill workload="onedrive" active={bulk.onedrive} onToggle={() => toggleBulk('onedrive')} />
+              <label className="checkbox-row ud-archive" data-off={!bulk.exchange || undefined}>
+                <input
+                  type="checkbox"
+                  checked={bulk.archive}
+                  disabled={!bulk.exchange}
+                  onChange={() => toggleBulk('archive')}
+                />
+                Archive
+              </label>
+            </div>
+            {withoutWorkload > 0 && (
+              <span className="text-sm muted">
+                {withoutWorkload === selectedCount
+                  ? 'Choose at least one workload.'
+                  : `${withoutWorkload} without a workload won’t be added.`}
+              </span>
+            )}
+            <div className="row gap-2 ud-bulk__actions">
+              <Button variant="ghost" size="sm" leftIcon={X} onClick={clearSelection}>
+                Clear selection
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                leftIcon={UserPlus}
+                disabled={payload.length === 0}
+                loading={adding}
+                loadingLabel="Adding…"
+                onClick={() => void addSelected()}
+              >
+                {`Add ${payload.length} to queue`}
+              </Button>
+            </div>
           </div>
         )}
 
-        <div style={{ padding: 'var(--space-4) 0 0' }}>
-          <DataGrid
-            columns={columns}
-            rows={users}
-            rowKey={(u) => u.id}
-            loading={loading}
-            caption="Discovered source-tenant users. Use the arrow keys to move between rows and Space to select."
-            selection={{
-              selected: selectedKeys,
-              onChange: onSelectionChange,
-              isSelectable: (u) => !isQueued(u),
-              rowLabel: (u) => u.userPrincipalName,
-            }}
-            emptyState={
-              <EmptyState
-                icon={Search}
-                message={
-                  loadError
-                    ? 'The directory could not be loaded.'
-                    : debounced
-                      ? `No users match “${debounced}”.`
-                      : 'No users discovered yet. Connect a source tenant to begin.'
-                }
-                action={
-                  debounced ? (
-                    <Button variant="secondary" onClick={() => setSearch('')}>
-                      Clear search
-                    </Button>
-                  ) : (
-                    <ButtonLink to="/tenants" variant="primary" leftIcon={Users}>
-                      Connect Tenant
-                    </ButtonLink>
-                  )
-                }
-              />
-            }
-          />
-        </div>
+        <DataGrid
+          columns={columns}
+          rows={users}
+          rowKey={(u) => u.id}
+          loading={loading}
+          caption="Discovered source-tenant users. Use the arrow keys to move between rows and Space to select."
+          selection={{
+            selected: selectedKeys,
+            onChange: onSelectionChange,
+            isSelectable: (u) => !isQueued(u),
+            rowLabel: (u) => u.userPrincipalName,
+          }}
+          emptyState={
+            <EmptyState
+              icon={Search}
+              message={
+                loadError
+                  ? 'The directory could not be loaded.'
+                  : debounced
+                    ? `No users match “${debounced}”.`
+                    : 'No users discovered yet. Connect a source tenant to begin.'
+              }
+              action={
+                debounced ? (
+                  <Button variant="secondary" onClick={() => setSearch('')}>
+                    Clear search
+                  </Button>
+                ) : (
+                  <ButtonLink to="/tenants" variant="primary" leftIcon={Users}>
+                    Connect Tenant
+                  </ButtonLink>
+                )
+              }
+            />
+          }
+        />
         {cursor && !loading && (
-          <div className="row" style={{ justifyContent: 'center', padding: 'var(--space-4)' }}>
+          <div className="ud-more">
             <Button
               variant="secondary"
               loading={loadingMore}
@@ -476,168 +511,4 @@ function describeDiscoveryError(e: unknown): { title: string; message: string; n
     message: describeError(e, 'Could not reach the directory.'),
     noTenant: false,
   };
-}
-
-/* ---- CSV import modal with line-level validation error table ---- */
-function CsvImportModal({
-  onClose,
-  onImported,
-  onDone,
-}: {
-  onClose: () => void;
-  /** Some rows were accepted (refresh the queue count). */
-  onImported: () => void;
-  /** Everything was accepted (close the dialog). */
-  onDone: () => void;
-}) {
-  const toast = useToast();
-  const [csv, setCsv] = useState('');
-  const [result, setResult] = useState<ImportResult | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [fileError, setFileError] = useState<string | null>(null);
-
-  const onFile = (file: File) => {
-    setFileError(null);
-    if (file.size > MAX_CSV_BYTES) {
-      setFileError(`The file is ${(file.size / 1024 / 1024).toFixed(1)} MB. Split it into files under 1 MB.`);
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => setCsv(String(reader.result ?? ''));
-    reader.onerror = () => setFileError('The file could not be read.');
-    reader.readAsText(file);
-  };
-
-  const submit = async () => {
-    if (!csv.trim()) {
-      setFileError('Paste CSV content or choose a file first.');
-      return;
-    }
-    if (new Blob([csv]).size > MAX_CSV_BYTES) {
-      setFileError('The CSV is larger than 1 MB. Split it into smaller imports.');
-      return;
-    }
-    setSubmitting(true);
-    setResult(null);
-    try {
-      const res = await usersApi.importCsv(csv);
-      setResult(res);
-      if (res.accepted > 0) onImported();
-      if (res.rejected.length === 0) {
-        toast.success(`${res.accepted} row${res.accepted === 1 ? '' : 's'} imported to the migration queue.`);
-        onDone();
-      } else {
-        toast.error(
-          `${res.rejected.length} row${res.rejected.length === 1 ? '' : 's'} rejected${
-            res.accepted ? `, ${res.accepted} accepted` : ''
-          }. Fix the flagged lines and re-import them.`,
-          'Import completed with errors',
-        );
-      }
-    } catch (e) {
-      toast.error(describeError(e, 'Import failed.'), 'Import failed');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const rejectCols: Column<ImportResult['rejected'][number]>[] = [
-    { key: 'line', header: 'Line', width: '64px', sortValue: (r) => r.line, cell: (r) => <span className="tabular-nums">{r.line}</span> },
-    { key: 'reason', header: 'Reason', cell: (r) => r.reason },
-    { key: 'raw', header: 'Row', mono: true, cell: (r) => r.raw || '—' },
-  ];
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      dismissable={!submitting}
-      wide
-      title="Bulk CSV import"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>
-            Close
-          </Button>
-          <Button
-            variant="primary"
-            leftIcon={Upload}
-            onClick={() => void submit()}
-            loading={submitting}
-            loadingLabel="Validating…"
-          >
-            Validate & import
-          </Button>
-        </>
-      }
-    >
-      <Banner tone="info" title="Expected columns">
-        <span className="mono text-xs">
-          SourceEmail, TargetEmail, MigrateExchange, MigrateOneDrive, AutoCreateTarget
-        </span>{' '}
-        — malformed rows, duplicate source addresses, and unresolvable targets are
-        rejected with line numbers. Valid rows are queued even when others fail.
-      </Banner>
-
-      <div className="stack gap-3" style={{ marginTop: 'var(--space-4)' }}>
-        <label className="field__label" htmlFor="csv-import-text">
-          CSV content
-        </label>
-        <textarea
-          id="csv-import-text"
-          className="input mono"
-          style={{ height: 160, padding: 'var(--space-3)', lineHeight: 1.5, resize: 'vertical' }}
-          value={csv}
-          onChange={(e) => {
-            setCsv(e.target.value);
-            setFileError(null);
-          }}
-          placeholder={CSV_TEMPLATE}
-          spellCheck={false}
-          aria-invalid={fileError ? true : undefined}
-          aria-describedby={fileError ? 'csv-import-error' : undefined}
-        />
-        {fileError && (
-          <span className="field__error" id="csv-import-error" role="alert">
-            {fileError}
-          </span>
-        )}
-        <div className="row gap-3 wrap">
-          <input
-            type="file"
-            accept=".csv,text/csv"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) onFile(f);
-              e.target.value = ''; // allow re-choosing the same file after editing it
-            }}
-            aria-label="Choose CSV file"
-          />
-          <Button variant="ghost" size="sm" onClick={() => setCsv(CSV_TEMPLATE)}>
-            Insert sample
-          </Button>
-        </div>
-      </div>
-
-      {result && (
-        <div style={{ marginTop: 'var(--space-6)' }} aria-live="polite">
-          <div className="row gap-3" style={{ marginBottom: 'var(--space-3)' }}>
-            <Badge variant="success" icon={CheckCircle2}>{result.accepted} accepted</Badge>
-            <Badge variant={result.rejected.length ? 'error' : 'neutral'} icon={FileWarning}>
-              {result.rejected.length} rejected
-            </Badge>
-          </div>
-          {result.rejected.length > 0 && (
-            <DataGrid
-              columns={rejectCols}
-              rows={result.rejected}
-              rowKey={(r, i) => `${r.line}-${i}`}
-              caption="Rejected CSV rows"
-              defaultSort={{ key: 'line', dir: 'asc' }}
-            />
-          )}
-        </div>
-      )}
-    </Modal>
-  );
 }

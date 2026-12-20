@@ -1,0 +1,93 @@
+/* Mapping & Provisioning screen (screen-scoped; tokens only). */
+
+.mp-toolbar {
+  padding: var(--space-4) var(--space-6) 0;
+}
+.mp-search {
+  display: block;
+  inline-size: 280px;
+  max-inline-size: 100%;
+}
+
+/* Addresses in Inter 13px (C14); the destination identity carries weight 500. */
+.mp-email {
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.mp-email--target {
+  font-weight: var(--fw-medium);
+}
+.mp-arrow {
+  color: var(--color-text-muted);
+}
+
+/* ---- Map dialog ---- */
+.mp-map {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.mp-choice {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.mp-choice > legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+}
+.mp-choice__option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-input);
+  border-radius: var(--radius-input);
+  background: var(--color-surface);
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease);
+}
+.mp-choice__option:hover {
+  background: var(--row-hover);
+}
+.mp-choice__option:has(:checked) {
+  border-color: var(--color-primary-text);
+  background: var(--row-selected);
+}
+.mp-choice__option:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+.mp-choice__option input {
+  margin-top: 3px;
+  accent-color: var(--color-primary);
+}
+.mp-choice:disabled .mp-choice__option {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.mp-choice__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.mp-choice__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--fw-medium);
+  font-size: var(--fs-base);
+}
+.mp-choice__desc {
+  font-size: var(--fs-sm);
+  color: var(--color-text-secondary);
+}
+
+/* "Clear mapping" leads the footer; Cancel and the primary stay at the end. */
+.mp-footer-lead {
+  margin-inline-end: auto;
+}

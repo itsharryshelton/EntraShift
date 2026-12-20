@@ -15,8 +15,12 @@
  *    `invalid`, so the UI asks for it first.
  *  - Users that already have jobs are excluded from "Start migration" (jobs are
  *    unique per user+workload; re-runs go through Retry/Delta in the Monitor).
+ *
+ * Feedback rules: an outcome is reported once — a banner when there is detail
+ * to read (provisioning failures, skipped users), otherwise a short toast.
+ * Failures of an action taken inside a dialog stay in that dialog's error slot.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   GitBranch,
   UserCog,
@@ -28,6 +32,13 @@ import {
   Trash2,
   X,
   RefreshCw,
+  CircleDashed,
+  Link as LinkIcon,
+  UserPlus,
+  UserCheck,
+  XCircle,
+  Play,
+  type LucideIcon,
 } from 'lucide-react';
 import {
   Card,
@@ -43,7 +54,11 @@ import {
   EmptyState,
   WorkloadPill,
   Segmented,
+  Icon,
   useToast,
+  useModalClose,
+  useFocusFirstInvalid,
+  type BadgeVariant,
   type Column,
 } from '../components';
 import { useAsync } from '../lib/useAsync';
@@ -59,13 +74,14 @@ import { saveBlob } from '../lib/download';
 import { isEmailLike, todayUtc } from '../lib/validate';
 import type { Job, MigrationUser, MappingStatus, Workload } from '@shared/contracts';
 import { TERMINAL_STATUSES } from '@shared/contracts';
+import './MappingProvisioning.css';
 
-const MAP_BADGE: Record<MappingStatus, { label: string; variant: 'neutral' | 'success' | 'warning' | 'error' | 'info' }> = {
-  unmapped: { label: 'Unmapped', variant: 'warning' },
-  mapped: { label: 'Mapped', variant: 'success' },
-  auto_create: { label: 'Auto-create', variant: 'info' },
-  provisioned: { label: 'Provisioned', variant: 'success' },
-  invalid: { label: 'Invalid target', variant: 'error' },
+export const MAP_BADGE: Record<MappingStatus, { label: string; variant: BadgeVariant; icon: LucideIcon }> = {
+  unmapped: { label: 'Unmapped', variant: 'neutral', icon: CircleDashed },
+  mapped: { label: 'Mapped', variant: 'success', icon: LinkIcon },
+  auto_create: { label: 'Auto-create', variant: 'info', icon: UserPlus },
+  provisioned: { label: 'Provisioned', variant: 'success', icon: UserCheck },
+  invalid: { label: 'Invalid target', variant: 'error', icon: XCircle },
 };
 
 type StatusFilter = 'all' | MappingStatus;
@@ -99,9 +115,10 @@ export function MappingProvisioning() {
   const [search, setSearch] = useQueryState('q');
   const setQuery = useSetQuery();
 
-  const [editing, setEditing] = useState<{ user: MigrationUser; autoCreate: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ user: MigrationUser; mode: 'map' | 'create' } | null>(null);
   const [provisioningBusy, setProvisioningBusy] = useState(false);
   const [provisionFailures, setProvisionFailures] = useState<Array<{ email: string; reason: string }>>([]);
+  const [provisionedCount, setProvisionedCount] = useState(0);
   const [jobSkips, setJobSkips] = useState<Array<{ email: string; workload?: Workload; reason: string }>>([]);
   const [pwModalOpen, setPwModalOpen] = useState(false);
   // Server-driven (GET /api/passwords): survives reloads and other browsers,
@@ -110,6 +127,7 @@ export function MappingProvisioning() {
   const credentialsPending = (pendingState.data?.pending ?? 0) > 0;
   const [confirmStart, setConfirmStart] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
   const [pendingRows, setPendingRows] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -183,7 +201,7 @@ export function MappingProvisioning() {
   const setAutoCreate = async (u: MigrationUser, next: boolean) => {
     if (next && !(u.targetEmail || u.targetUpn)) {
       // The Worker needs the UPN to create; ask for it instead of saving an invalid row.
-      setEditing({ user: u, autoCreate: true });
+      setEditing({ user: u, mode: 'create' });
       return;
     }
     markPending(u.id, true);
@@ -219,18 +237,14 @@ export function MappingProvisioning() {
     try {
       const res = await provisioning.provision(ids);
       if (res.failed.length) {
+        // Reported once, in the banner (it lists who failed and why).
         setProvisionFailures(
           res.failed.map((f) => ({
             email: byId.get(f.migrationUserId)?.sourceEmail ?? f.migrationUserId,
             reason: f.reason,
           })),
         );
-        toast.error(
-          `${res.failed.length} user${res.failed.length === 1 ? '' : 's'} failed to provision${
-            res.provisioned.length ? `; ${res.provisioned.length} succeeded` : ''
-          }. See the details above the table.`,
-          'Provisioning incomplete',
-        );
+        setProvisionedCount(res.provisioned.length);
       } else {
         toast.success(
           `${res.provisioned.length} user${res.provisioned.length === 1 ? '' : 's'} provisioned in the destination tenant.`,
@@ -248,11 +262,15 @@ export function MappingProvisioning() {
   const startMigration = async () => {
     if (ready.length === 0) return;
     setStarting(true);
+    setStartError(null);
     try {
       const { created, skipped } = await jobsApi.create(ready.map((r) => r.id));
-      toast.success(
-        `${created.length} job${created.length === 1 ? '' : 's'} queued. Track them in the Migration Monitor.`,
-      );
+      if (created.length) {
+        toast.success(
+          `${created.length} job${created.length === 1 ? '' : 's'} queued. Track them in the Migration Monitor.`,
+        );
+      }
+      // Skipped users are reported once, in the banner.
       setJobSkips(
         skipped.map((k) => ({
           email: byId.get(k.migrationUserId)?.sourceEmail ?? k.migrationUserId,
@@ -260,16 +278,10 @@ export function MappingProvisioning() {
           reason: k.reason,
         })),
       );
-      if (skipped.length) {
-        toast.info(
-          `${skipped.length} ${skipped.length === 1 ? 'entry was' : 'entries were'} skipped by the control plane. See the details above the table.`,
-          'Some jobs not started',
-        );
-      }
       setConfirmStart(false);
       jobsState.reload();
     } catch (e) {
-      toast.error(describeError(e, 'Could not queue jobs.'), 'Jobs not queued');
+      setStartError(describeError(e, 'Could not queue jobs. Nothing was started.'));
     } finally {
       setStarting(false);
     }
@@ -306,15 +318,14 @@ export function MappingProvisioning() {
     {
       key: 'source',
       header: 'Source user',
-      mono: true,
       sortValue: (u) => u.sourceEmail,
-      cell: (u) => <span className="mono text-xs">{u.sourceEmail}</span>,
+      cell: (u) => <span className="mp-email">{u.sourceEmail}</span>,
     },
     {
       key: 'arrow',
       header: <span className="sr-only">maps to</span>,
       width: '32px',
-      cell: () => <ArrowRight size={16} strokeWidth={1.75} color="var(--brand-shift-cyan)" aria-hidden="true" />,
+      cell: () => <Icon icon={ArrowRight} size={16} className="mp-arrow" />,
     },
     {
       key: 'target',
@@ -322,14 +333,14 @@ export function MappingProvisioning() {
       sortValue: (u) => u.targetUpn ?? u.targetEmail,
       cell: (u) =>
         u.targetUpn ? (
-          <span className="mono text-xs">{u.targetUpn}</span>
+          <span className="mp-email mp-email--target">{u.targetUpn}</span>
         ) : u.targetEmail ? (
           <span className="stack">
-            <span className="mono text-xs">{u.targetEmail}</span>
-            <span className="text-xs muted">not resolved</span>
+            <span className="mp-email mp-email--target">{u.targetEmail}</span>
+            <span className="text-xs muted">Not resolved</span>
           </span>
         ) : (
-          <span className="muted text-xs">— not set —</span>
+          <span className="muted text-sm">Not set</span>
         ),
     },
     {
@@ -377,8 +388,14 @@ export function MappingProvisioning() {
         const m = MAP_BADGE[u.mappingStatus];
         return (
           <div className="row gap-2 wrap">
-            <Badge variant={m.variant}>{m.label}</Badge>
-            {activeJobUsers.has(u.id) && <Badge variant="neutral">Migrating</Badge>}
+            <Badge variant={m.variant} icon={m.icon}>
+              {m.label}
+            </Badge>
+            {activeJobUsers.has(u.id) && (
+              <Badge variant="neutral" icon={Play}>
+                Migrating
+              </Badge>
+            )}
           </div>
         );
       },
@@ -394,7 +411,7 @@ export function MappingProvisioning() {
           leftIcon={UserCog}
           disabled={u.mappingStatus === 'provisioned' || activeJobUsers.has(u.id)}
           aria-label={`Map ${u.sourceEmail}`}
-          onClick={() => setEditing({ user: u, autoCreate: false })}
+          onClick={() => setEditing({ user: u, mode: 'map' })}
         >
           Map
         </Button>
@@ -448,18 +465,25 @@ export function MappingProvisioning() {
             </Button>
           }
         >
-          Auto-created accounts were assigned random temporary passwords (force
-          change at next sign-in). They are held encrypted and purged from D1 after
-          a single CSV download.
+          Auto-created accounts were given random temporary passwords that must be
+          changed at next sign-in. They are stored encrypted and deleted after a
+          single CSV download.
         </Banner>
       )}
 
       {provisionFailures.length > 0 && (
-        <Banner tone="error" title="Some users were not provisioned" onClose={() => setProvisionFailures([])}>
+        <Banner
+          tone="error"
+          live="assertive"
+          title={`${provisionFailures.length} user${provisionFailures.length === 1 ? ' was' : 's were'} not provisioned${
+            provisionedCount ? ` · ${provisionedCount} succeeded` : ''
+          }`}
+          onClose={() => setProvisionFailures([])}
+        >
           <ul className="remediation-list">
             {provisionFailures.slice(0, 10).map((f) => (
               <li key={f.email}>
-                <span className="mono text-xs">{f.email}</span> — {f.reason}
+                <span className="mp-email">{f.email}</span> — {f.reason}
               </li>
             ))}
             {provisionFailures.length > 10 && <li>…and {provisionFailures.length - 10} more.</li>}
@@ -468,11 +492,11 @@ export function MappingProvisioning() {
       )}
 
       {jobSkips.length > 0 && (
-        <Banner tone="warning" title="Some users were not started" onClose={() => setJobSkips([])}>
+        <Banner tone="warning" live="polite" title="Some users were not started" onClose={() => setJobSkips([])}>
           <ul className="remediation-list">
             {jobSkips.slice(0, 10).map((k) => (
               <li key={`${k.email}:${k.workload ?? ''}`}>
-                <span className="mono text-xs">{k.email}</span>
+                <span className="mp-email">{k.email}</span>
                 {k.workload && <> ({k.workload})</>} — {k.reason}
               </li>
             ))}
@@ -491,7 +515,7 @@ export function MappingProvisioning() {
             </Button>
           }
         >
-          {describeError(usersState.error, 'The control plane is unreachable.')}
+          {describeError(usersState.error, 'EntraShift could not be reached.')}
         </Banner>
       )}
 
@@ -512,16 +536,17 @@ export function MappingProvisioning() {
 
       <Card flush>
         {rows.length > 0 && (
-          <div className="toolbar" style={{ padding: 'var(--space-4) var(--space-6) 0' }}>
-            <div style={{ width: 280, maxWidth: '100%' }} role="search">
+          <div className="toolbar mp-toolbar">
+            <search className="mp-search">
               <Input
                 type="search"
                 aria-label="Filter by source or target address"
                 placeholder="Filter by address…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                data-page-search
               />
-            </div>
+            </search>
             <Segmented<StatusFilter>
               label="Filter by mapping status"
               value={filter}
@@ -541,9 +566,11 @@ export function MappingProvisioning() {
         )}
 
         {selected.size > 0 && (
-          <div className="bulk-bar" role="status">
-            <span className="bulk-bar__count">{selected.size} selected</span>
-            <Button variant="ghost" size="sm" leftIcon={Trash2} onClick={() => setConfirmRemove(true)}>
+          <div className="bulk-bar" role="region" aria-label="Selected users">
+            <span className="bulk-bar__count" role="status">
+              {selected.size} selected
+            </span>
+            <Button variant="danger-ghost" size="sm" leftIcon={Trash2} onClick={() => setConfirmRemove(true)}>
               Remove from queue
             </Button>
             <Button variant="ghost" size="sm" leftIcon={X} onClick={() => setSelected(new Set())}>
@@ -567,7 +594,7 @@ export function MappingProvisioning() {
           }}
           onRowActivate={(u) => {
             if (u.mappingStatus !== 'provisioned' && !activeJobUsers.has(u.id)) {
-              setEditing({ user: u, autoCreate: false });
+              setEditing({ user: u, mode: 'map' });
             }
           }}
           emptyState={
@@ -603,8 +630,9 @@ export function MappingProvisioning() {
       {editing && (
         <MapModal
           user={editing.user}
-          autoCreate={editing.autoCreate}
+          initialMode={editing.mode}
           onClose={() => setEditing(null)}
+          onUpdated={applyUpdated}
           onSaved={(updated) => {
             setEditing(null);
             applyUpdated(updated);
@@ -614,9 +642,13 @@ export function MappingProvisioning() {
 
       <ConfirmModal
         open={confirmStart}
-        onClose={() => setConfirmStart(false)}
+        onClose={() => {
+          setConfirmStart(false);
+          setStartError(null);
+        }}
         onConfirm={startMigration}
         loading={starting}
+        error={startError}
         destructive={false}
         title="Start migration"
         confirmLabel={`Queue ${readyJobCount} job${readyJobCount === 1 ? '' : 's'}`}
@@ -664,61 +696,97 @@ export function MappingProvisioning() {
 }
 
 /* ---- Map a single user to a destination identity ---- */
+type MapMode = 'map' | 'create';
+
+const MODE_COPY: Record<MapMode, { title: string; desc: string; field: string; hint: string; submit: string; busy: string }> = {
+  map: {
+    title: 'Map to existing user',
+    desc: 'The address is looked up in the destination tenant and its UPN is stored.',
+    field: 'Target email / UPN (destination tenant)',
+    hint: 'Source and destination never share a domain here: enter the address on the destination tenant.',
+    submit: 'Map to existing user',
+    busy: 'Resolving…',
+  },
+  create: {
+    title: 'Create new user',
+    desc: 'The account is created when you provision, with a temporary password that must be changed at next sign-in.',
+    field: 'UPN to create (destination tenant)',
+    hint: 'Use the destination tenant’s primary domain, e.g. jane.doe@destination-domain.com.',
+    submit: 'Mark for auto-create',
+    busy: 'Saving…',
+  },
+};
+
 function MapModal({
   user,
-  autoCreate: autoCreateMode,
+  initialMode,
   onClose,
+  onUpdated,
   onSaved,
 }: {
   user: MigrationUser;
-  /** Opened from the auto-create toggle: the address is the UPN to create. */
-  autoCreate: boolean;
+  /** "create" when opened from the auto-create toggle. */
+  initialMode: MapMode;
   onClose: () => void;
+  /** The Worker changed the row but the dialog stays open (e.g. target not found). */
+  onUpdated: (updated: MigrationUser) => void;
   onSaved: (updated: MigrationUser) => void;
 }) {
   const toast = useToast();
+  const focusInvalid = useFocusFirstInvalid();
+  const formRef = useRef<HTMLDivElement>(null);
+  const groupName = useId();
+  const descId = useId();
+  const [mode, setMode] = useState<MapMode>(initialMode);
   const [targetEmail, setTargetEmail] = useState(user.targetEmail ?? user.targetUpn ?? '');
-  const [saving, setSaving] = useState<'map' | 'create' | 'clear' | null>(null);
+  const [saving, setSaving] = useState<MapMode | 'clear' | null>(null);
+  const [fieldError, setFieldError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const hasTarget = Boolean(user.targetEmail || user.targetUpn);
+  const copy = MODE_COPY[mode];
 
-  const save = async (mode: 'map' | 'create' | 'clear') => {
+  const save = async (action: MapMode | 'clear') => {
+    if (saving) return;
     const value = targetEmail.trim();
-    if (mode !== 'clear' && !isEmailLike(value)) {
-      setError(
-        mode === 'create'
+    setError(null);
+    if (action !== 'clear' && !isEmailLike(value)) {
+      setFieldError(
+        action === 'create'
           ? 'Enter the UPN to create, e.g. jane.doe@destination-domain.com.'
           : 'Enter the destination address, e.g. jane.doe@destination-domain.com.',
       );
+      focusInvalid(formRef.current);
       return;
     }
-    setError(null);
-    setSaving(mode);
+    setFieldError(null);
+    setSaving(action);
     try {
       const updated = await usersApi.updateMapping(user.id, {
-        targetEmail: mode === 'clear' ? null : value,
+        targetEmail: action === 'clear' ? null : value,
         // null lets the Worker resolve (map) or derive (create) the UPN itself.
         targetUpn: null,
-        mappingStatus: mode === 'create' ? 'auto_create' : mode === 'map' ? 'mapped' : 'unmapped',
+        mappingStatus: action === 'create' ? 'auto_create' : action === 'map' ? 'mapped' : 'unmapped',
       });
       if (updated?.mappingStatus === 'invalid') {
-        toast.error(
-          mode === 'map'
-            ? `${value} was not found in the destination tenant. Check the address, or create the user instead.`
-            : `The mapping for ${user.sourceEmail} is invalid.`,
-          'Target not resolved',
+        // Keep the dialog open so the address can be fixed or switched to "Create new user".
+        onUpdated(updated);
+        setError(
+          action === 'map'
+            ? `${value} was not found in the destination tenant. Check the address, or choose “Create new user”.`
+            : `The mapping for ${user.sourceEmail} is invalid. Check the address.`,
         );
-      } else {
-        toast.success(
-          mode === 'create'
-            ? `${user.sourceEmail} will be created as ${updated?.targetUpn ?? value}.`
-            : mode === 'map'
-              ? `Mapped to ${updated?.targetUpn ?? value}.`
-              : 'Mapping cleared.',
-        );
+        return;
       }
+      toast.success(
+        action === 'create'
+          ? `${user.sourceEmail} will be created as ${updated?.targetUpn ?? value}.`
+          : action === 'map'
+            ? `Mapped to ${updated?.targetUpn ?? value}.`
+            : 'Mapping cleared.',
+      );
       onSaved(updated);
     } catch (e) {
-      toast.error(describeError(e, 'Could not save mapping.'), 'Mapping not saved');
+      setError(describeError(e, 'The mapping could not be saved.'));
     } finally {
       setSaving(null);
     }
@@ -731,61 +799,102 @@ function MapModal({
       open
       onClose={onClose}
       dismissable={!busy}
-      onSubmit={() => void save(autoCreateMode ? 'create' : 'map')}
-      title={autoCreateMode ? 'Auto-create in destination' : 'Map user to destination'}
+      onSubmit={() => void save(mode)}
+      title="Map user to destination"
+      error={error}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          {!autoCreateMode && (user.targetEmail || user.targetUpn) && (
-            <Button variant="ghost" onClick={() => void save('clear')} loading={saving === 'clear'} disabled={busy}>
+          {hasTarget && (
+            <Button
+              variant="ghost"
+              className="mp-footer-lead"
+              onClick={() => void save('clear')}
+              loading={saving === 'clear'}
+              loadingLabel="Clearing…"
+              disabled={busy && saving !== 'clear'}
+            >
               Clear mapping
             </Button>
           )}
-          {autoCreateMode ? (
-            <Button type="submit" variant="primary" leftIcon={UserCog} loading={saving === 'create'} disabled={busy} loadingLabel="Saving…">
-              Mark for auto-create
-            </Button>
-          ) : (
-            <>
-              <Button variant="secondary" leftIcon={UserCog} onClick={() => void save('create')} loading={saving === 'create'} disabled={busy} loadingLabel="Saving…">
-                Create instead
-              </Button>
-              <Button type="submit" variant="primary" loading={saving === 'map'} disabled={busy} loadingLabel="Resolving…">
-                Map to existing user
-              </Button>
-            </>
-          )}
+          <ModalCancel disabled={busy} />
+          <Button
+            type="submit"
+            variant="primary"
+            leftIcon={mode === 'create' ? UserPlus : LinkIcon}
+            loading={saving === mode}
+            disabled={busy && saving !== mode}
+            loadingLabel={copy.busy}
+          >
+            {copy.submit}
+          </Button>
         </>
       }
     >
-      <dl className="kv" style={{ marginBottom: 'var(--space-4)' }}>
-        <dt>Source user</dt>
-        <dd className="mono text-xs">{user.sourceEmail}</dd>
-        <dt>Current target</dt>
-        <dd className="mono text-xs">{user.targetUpn ?? '— not resolved —'}</dd>
-      </dl>
-      <Input
-        label={autoCreateMode ? 'UPN to create (destination tenant)' : 'Target email / UPN (destination tenant)'}
-        className="input--mono"
-        type="email"
-        autoComplete="off"
-        spellCheck={false}
-        value={targetEmail}
-        onChange={(e) => {
-          setTargetEmail(e.target.value);
-          setError(null);
-        }}
-        placeholder="user@destination-primary-domain.com"
-        error={error}
-        hint={
-          autoCreateMode
-            ? 'The account is created on provisioning with a random temporary password and force-change at next sign-in.'
-            : 'The control plane looks this address up in the destination tenant and stores the resolved UPN. The tool never assumes source and target share a domain.'
-        }
-      />
+      <div ref={formRef} className="mp-map">
+        <dl className="kv">
+          <dt>Source user</dt>
+          <dd className="mp-email">{user.sourceEmail}</dd>
+          <dt>Current target</dt>
+          <dd className="mp-email mp-email--target">{user.targetUpn ?? <span className="muted">Not resolved</span>}</dd>
+        </dl>
+
+        <fieldset className="mp-choice" disabled={busy}>
+          <legend className="field__label">Destination account</legend>
+          {(['map', 'create'] as const).map((m) => (
+            <label key={m} className="mp-choice__option">
+              <input
+                type="radio"
+                name={groupName}
+                value={m}
+                checked={mode === m}
+                aria-labelledby={`${descId}-${m}-title`}
+                aria-describedby={`${descId}-${m}`}
+                onChange={() => {
+                  setMode(m);
+                  setFieldError(null);
+                  setError(null);
+                }}
+              />
+              <span className="mp-choice__text">
+                <span className="mp-choice__title" id={`${descId}-${m}-title`}>
+                  <Icon icon={m === 'create' ? UserPlus : LinkIcon} size={16} />
+                  {MODE_COPY[m].title}
+                </span>
+                <span className="mp-choice__desc" id={`${descId}-${m}`}>
+                  {MODE_COPY[m].desc}
+                </span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+
+        <Input
+          label={copy.field}
+          type="email"
+          autoComplete="off"
+          spellCheck={false}
+          value={targetEmail}
+          onChange={(e) => {
+            setTargetEmail(e.target.value);
+            setFieldError(null);
+          }}
+          placeholder="user@destination-primary-domain.com"
+          error={fieldError}
+          hint={copy.hint}
+          data-autofocus
+        />
+      </div>
     </Modal>
+  );
+}
+
+/** Footer Cancel that closes like Esc (honours the dialog's dismissable state). */
+function ModalCancel({ disabled, label = 'Cancel' }: { disabled?: boolean; label?: string }) {
+  const close = useModalClose();
+  return (
+    <Button variant="ghost" onClick={close} disabled={disabled}>
+      {label}
+    </Button>
   );
 }
 
@@ -804,22 +913,27 @@ function PasswordDownloadModal({
   const toast = useToast();
   const [ack, setAck] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   // Every way of closing resets the acknowledgement (it is per download).
   useEffect(() => {
-    if (!open) setAck(false);
+    if (!open) {
+      setAck(false);
+      setError(null);
+    }
   }, [open]);
 
   const doDownload = async () => {
     if (!ack || downloading) return;
     setDownloading(true);
+    setError(null);
     try {
       // Blob straight to the download manager: the plaintext never becomes a
       // JS string, React state or DOM text in this app.
       const blob = await provisioning.downloadPasswords(true);
       saveBlob(blob, `entrashift-temp-credentials-${todayUtc()}.csv`);
       toast.success(
-        'Credentials downloaded. The plaintext has been purged from the control plane.',
+        'Credentials downloaded. EntraShift no longer holds the passwords.',
         'One-time download complete',
       );
       onDownloaded();
@@ -830,10 +944,7 @@ function PasswordDownloadModal({
         );
         onNothingPending();
       } else {
-        toast.error(
-          `${describeError(e, 'Download failed.')} The credentials are still pending.`,
-          'Download failed',
-        );
+        setError(`${describeError(e, 'The download failed.')} The credentials are still pending.`);
       }
     } finally {
       setDownloading(false);
@@ -847,6 +958,7 @@ function PasswordDownloadModal({
       dismissable={!downloading}
       alert
       onSubmit={() => void doDownload()}
+      error={error}
       title="Download temporary credentials"
       footer={
         <>
@@ -873,7 +985,7 @@ function PasswordDownloadModal({
         <div>
           <strong>This file contains plaintext credentials.</strong> It is a{' '}
           <strong>one-time download</strong> — after it completes, the encrypted
-          passwords are purged from D1 and cannot be retrieved again. Every account
+          passwords are deleted and cannot be retrieved again. Every account
           is set to force a password change at next sign-in. Handle and delete the
           file per your credential-handling policy. The download is audit-logged.
         </div>

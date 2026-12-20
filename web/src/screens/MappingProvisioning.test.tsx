@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MappingProvisioning, pendingAutoCreate, readyToRun } from './MappingProvisioning';
 import { ApiError, jobs, migrationUsers, provisioning } from '../lib/api';
@@ -84,7 +84,9 @@ describe('MappingProvisioning', () => {
     const user = userEvent.setup();
     renderScreen(<MappingProvisioning />);
     await user.click(await screen.findByLabelText('Auto-create unmapped@src.test in the destination tenant'));
-    expect(screen.getByRole('dialog', { name: 'Auto-create in destination' })).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'Map user to destination' });
+    expect(within(dialog).getByRole('radio', { name: 'Create new user' })).toBeChecked();
+    expect(within(dialog).getByLabelText(/UPN to create/)).toHaveFocus();
     expect(migrationUsers.updateMapping).not.toHaveBeenCalled();
   });
 
@@ -171,4 +173,114 @@ describe('MappingProvisioning', () => {
     await waitFor(() => expect(provisioning.pending).toHaveBeenCalled());
     expect(screen.queryByText(/credentials pending one-time download/)).not.toBeInTheDocument();
   });
+
+  it('Map dialog: the primary button follows the chosen option', async () => {
+    const user = userEvent.setup();
+    vi.mocked(migrationUsers.updateMapping).mockResolvedValue({ ...UNMAPPED, mappingStatus: 'auto_create', targetUpn: 'new@dst.test' });
+    renderScreen(<MappingProvisioning />);
+    await user.click(await screen.findByRole('button', { name: 'Map unmapped@src.test' }));
+    const dialog = screen.getByRole('dialog', { name: 'Map user to destination' });
+    expect(within(dialog).getByRole('radio', { name: 'Map to existing user' })).toBeChecked();
+    expect(within(dialog).queryByRole('button', { name: 'Clear mapping' })).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('radio', { name: 'Create new user' }));
+    expect(within(dialog).queryByRole('button', { name: 'Map to existing user' })).not.toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText(/UPN to create/), 'new@dst.test');
+    await user.click(within(dialog).getByRole('button', { name: 'Mark for auto-create' }));
+    await waitFor(() =>
+      expect(migrationUsers.updateMapping).toHaveBeenCalledWith('unmapped', {
+        targetEmail: 'new@dst.test',
+        targetUpn: null,
+        mappingStatus: 'auto_create',
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('Map dialog: "Clear mapping" leads the footer for a mapped user', async () => {
+    const user = userEvent.setup();
+    renderScreen(<MappingProvisioning />);
+    await user.click(await screen.findByRole('button', { name: 'Map mapped@src.test' }));
+    const footer = screen.getByRole('dialog').querySelector('.modal__footer')!;
+    const buttons = within(footer as HTMLElement).getAllByRole('button');
+    expect(buttons[0]).toHaveTextContent('Clear mapping');
+    expect(buttons[0]).toHaveClass('btn--ghost');
+  });
+
+  it('Map dialog: keeps failures inside the dialog (unresolved target, request error)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(migrationUsers.updateMapping)
+      .mockResolvedValueOnce({ ...UNMAPPED, mappingStatus: 'invalid', targetEmail: 'ghost@dst.test' })
+      .mockRejectedValueOnce(new ApiError('conflict', 'Mapping changed elsewhere', 409));
+    renderScreen(<MappingProvisioning />);
+    await user.click(await screen.findByRole('button', { name: 'Map unmapped@src.test' }));
+    await user.type(screen.getByLabelText(/Target email \/ UPN/), 'ghost@dst.test{Enter}');
+
+    const dialog = await screen.findByRole('dialog', { name: 'Map user to destination' });
+    expect(await within(dialog).findByText(/ghost@dst\.test was not found in the destination tenant/)).toBeInTheDocument();
+    // The row reflects the Worker's verdict behind the dialog.
+    expect(screen.getAllByText('Invalid target').length).toBeGreaterThan(0);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Map to existing user' }));
+    expect(await within(dialog).findByText(/Mapping changed elsewhere/)).toBeInTheDocument();
+    expect(document.querySelector('.toast__msg')).toBeNull();
+  });
+
+  it('shows emails in the text face with icon badges for mapping status', async () => {
+    renderScreen(<MappingProvisioning />);
+    const source = await screen.findByText('unmapped@src.test');
+    expect(source.closest('.mono')).toBeNull();
+    const target = screen.getByText('m@dst.test');
+    expect(target).toHaveClass('mp-email--target');
+    const row = source.closest('tr')!;
+    const badge = within(row).getByText('Unmapped').closest('.badge')!;
+    expect(badge).toHaveClass('badge--neutral');
+    expect(badge.querySelector('svg')).not.toBeNull();
+  });
+
+  it('reports provisioning failures once, in a live banner (no toast)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(migrationUsers.list).mockResolvedValue([
+      mu({ id: 'a', mappingStatus: 'auto_create', targetEmail: 'a@dst.test' }),
+      mu({ id: 'b', mappingStatus: 'auto_create', targetEmail: 'b@dst.test' }),
+    ]);
+    vi.mocked(provisioning.provision).mockResolvedValue({
+      provisioned: [{ migrationUserId: 'a', targetUpn: 'a@dst.test' }],
+      failed: [{ migrationUserId: 'b', reason: 'UPN already exists' }],
+      credentialsPending: false,
+    });
+    renderScreen(<MappingProvisioning />);
+    await user.click(await screen.findByRole('button', { name: 'Provision 2 auto-create' }));
+    const title = await screen.findByText('1 user was not provisioned · 1 succeeded');
+    expect(title.closest('[role="alert"]')).not.toBeNull();
+    expect(title.closest('.banner')).toHaveTextContent('b@src.test — UPN already exists');
+    expect(document.querySelector('.toast__msg')).toBeNull();
+  });
+
+  it('keeps a failed start inside the confirmation dialog', async () => {
+    const user = userEvent.setup();
+    vi.mocked(jobs.create).mockRejectedValue(new ApiError('validation', 'No destination tenant is connected', 400));
+    renderScreen(<MappingProvisioning />);
+    await user.click(await screen.findByRole('button', { name: 'Start migration (1)' }));
+    await user.click(screen.getByRole('button', { name: 'Queue 1 job' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Start migration' });
+    expect(await within(dialog).findByText(/No destination tenant is connected/)).toBeInTheDocument();
+    expect(document.querySelector('.toast__msg')).toBeNull();
+  });
+
+  it('offers Remove from queue as a danger-ghost bulk action', async () => {
+    const user = userEvent.setup();
+    renderScreen(<MappingProvisioning />);
+    await user.click(await screen.findByLabelText('Select unmapped@src.test'));
+    const bar = screen.getByRole('region', { name: 'Selected users' });
+    expect(within(bar).getByRole('button', { name: 'Remove from queue' })).toHaveClass('btn--danger-ghost');
+  });
+
+  it('marks the filter input for the "/" shortcut inside <search>', async () => {
+    renderScreen(<MappingProvisioning />);
+    const input = await screen.findByLabelText('Filter by source or target address');
+    expect(input).toHaveAttribute('data-page-search');
+    expect(input.closest('search')).not.toBeNull();
+  });
 });
+

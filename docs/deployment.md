@@ -163,7 +163,7 @@ use the print-then-pipe form.
 > There is exactly **one** master key per deployment. It encrypts tenant secrets and temporary
 > passwords, and (through an HKDF-derived sub-key) seals the sign-in state cookie. If it is lost,
 > every stored tenant secret becomes undecryptable and must be re-entered; rotating it requires
-> re-entering tenant secrets via the UI. See [security.md](./security.md#7-master-key-rotation-handle-with-care).
+> re-entering tenant secrets via the UI. See [security.md](./security.md#12-master-key-rotation-handle-with-care).
 
 ### 4.2 Set the OIDC client secret
 
@@ -500,7 +500,7 @@ Each credential is independently revocable (SoW Phase 0). Rotation procedures:
 
 | Credential | Rotate by |
 | :--- | :--- |
-| **Master encryption key** | Not a drop-in swap: see [security.md §7](./security.md#7-master-key-rotation-handle-with-care). In practice: set the new key, then re-enter every tenant secret in the UI. Pending temporary passwords become unrecoverable (reset them in the destination). |
+| **Master encryption key** | Not a drop-in swap: see [security.md §12](./security.md#12-master-key-rotation-handle-with-care). In practice: set the new key, then re-enter every tenant secret in the UI. Pending temporary passwords become unrecoverable (reset them in the destination). |
 | **OIDC client secret** | New secret on the UI app reg (or `New-EntraShiftAppRegistrations.ps1 -Role sso -RotateSecret`) → `npx wrangler secret put OIDC_CLIENT_SECRET` → delete the old secret. |
 | **Tenant client secrets** | Regenerate on the migration app reg with `New-EntraShiftAppRegistrations.ps1 -Role <source/destination> -RotateSecret`, then EntraShift UI → Tenant Connections → rotate (re-entry required; no reveal) → delete the old secret. |
 | **Cloudflare Access service token** | Create a new service token in Zero Trust; add it to the Access policy; add its Client ID to `CF_ACCESS_SERVICE_TOKEN_IDS` (if set) and deploy; update the two Key Vault secrets; remove the old token. The engine re-reads Key Vault within 5 minutes or on rejection. |

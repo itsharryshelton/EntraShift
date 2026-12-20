@@ -1,10 +1,13 @@
 /**
  * WorkloadPill (§5.2). Workload glyphs: envelope = Exchange, cloud = OneDrive
- * (§6.5). ACTIVE = Entra Indigo fill + white text. We NEVER put white text on
- * Shift Cyan (fails AA) — the active fill is always indigo.
+ * (§6.5).
  *
- * Renders as a <button> when `onToggle` is provided (interactive toggle in the
- * discovery grid), otherwise as a static <span> label (reports / monitor).
+ *  - Interactive (`onToggle` given): a switch-like toggle. ACTIVE = Entra
+ *    Indigo fill + white text — the only place a workload gets colour. We
+ *    NEVER put white text on Shift Cyan (fails AA).
+ *  - Static (no `onToggle`): a quiet label — 16px icon + 13px secondary text,
+ *    no fill or border — for tables and reports. A static pill that is not
+ *    `active` is dimmed and says "(not selected)" to screen readers.
  */
 import { Mail, Cloud } from 'lucide-react';
 import { Icon } from './Icon';
@@ -26,18 +29,11 @@ export function WorkloadPill({
   onToggle,
   disabled,
 }: WorkloadPillProps) {
-  const classes = `workload-pill ${active ? 'workload-pill--active' : ''}`;
-  const content = (
-    <>
-      <Icon icon={GLYPH[workload]} size={16} />
-      {LABEL[workload]}
-    </>
-  );
-
   if (!onToggle) {
     return (
-      <span className={classes}>
-        {content}
+      <span className={`workload-label ${active ? '' : 'workload-label--off'}`.trim()}>
+        <Icon icon={GLYPH[workload]} size={16} />
+        {LABEL[workload]}
         {!active && <span className="sr-only"> (not selected)</span>}
       </span>
     );
@@ -46,14 +42,15 @@ export function WorkloadPill({
   return (
     <button
       type="button"
-      className={classes}
+      className={`workload-pill ${active ? 'workload-pill--active' : ''}`.trim()}
       role="switch"
       aria-checked={active}
       aria-label={`${LABEL[workload]} workload`}
       disabled={disabled}
       onClick={() => onToggle(!active)}
     >
-      {content}
+      <Icon icon={GLYPH[workload]} size={16} />
+      {LABEL[workload]}
     </button>
   );
 }

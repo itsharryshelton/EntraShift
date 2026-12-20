@@ -170,6 +170,7 @@ export function Dashboard() {
                 key={role}
                 role={role}
                 status={loading ? 'loading' : (t?.status ?? 'disconnected')}
+                displayName={t?.displayName}
                 tenantId={t?.tenantId}
                 clientId={t?.clientId}
                 secretExpiry={t?.secretExpiry}

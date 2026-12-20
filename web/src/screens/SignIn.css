@@ -1,0 +1,60 @@
+/*
+ * Sign-in screen: the Microsoft identity button (see
+ * signin/MicrosoftSignInButton.tsx for the redlines and colour sources).
+ * Colours here are Microsoft's brand values, deliberately not design tokens.
+ */
+.ms-signin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  inline-size: 100%;
+  min-block-size: 41px;
+  padding: 0 12px;
+  border: 1px solid #8c8c8c;
+  border-radius: 0;
+  background: #ffffff;
+  color: #5e5e5e;
+  font-family: 'Segoe UI Semibold', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+.ms-signin:hover {
+  background: #f3f3f3;
+}
+.ms-signin:active {
+  background: #e6e6e6;
+}
+.ms-signin[aria-disabled='true'] {
+  cursor: progress;
+}
+.ms-signin__logo {
+  flex: none;
+}
+
+[data-theme='dark'] .ms-signin {
+  border-color: #2f2f2f;
+  background: #2f2f2f;
+  color: #ffffff;
+}
+[data-theme='dark'] .ms-signin:hover {
+  background: #3b3b3b;
+}
+[data-theme='dark'] .ms-signin:active {
+  background: #454545;
+}
+
+/* Windows High Contrast / forced colours: keep a visible button boundary. */
+@media (forced-colors: active) {
+  .ms-signin {
+    border: 1px solid ButtonText;
+  }
+}
+
+.signin__hint {
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+  margin-top: calc(-1 * var(--space-4));
+}

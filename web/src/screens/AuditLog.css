@@ -1,0 +1,93 @@
+/*
+ * Audit Log: filter bar, the Sensitive chip, and clickable actor filters.
+ */
+.audit-filters {
+  display: flex;
+  flex-wrap: wrap;
+  /* Every column starts with a label row, so tops align inputs and buttons. */
+  align-items: flex-start;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-4) var(--space-6) var(--space-3);
+}
+.audit-filters__actor {
+  inline-size: 15rem;
+  max-inline-size: 100%;
+}
+
+.audit-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: 0 var(--space-6) var(--space-4);
+}
+.audit-subbar__note {
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+}
+.audit-subbar__note:empty {
+  display: none;
+}
+
+/* Filter chip (toggle button). Indigo only when on: it is the current filter. */
+.audit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-input);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease),
+    border-color var(--motion-fast) var(--ease);
+}
+.audit-chip:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text-primary);
+}
+.audit-chip[aria-pressed='true'] {
+  background: var(--color-primary-subtle);
+  border-color: var(--color-primary-text);
+  color: var(--color-primary-text);
+}
+
+.audit-banner {
+  padding: 0 var(--space-6) var(--space-4);
+}
+
+/* Actor UPN: a link-styled button that filters by that actor (C14: Inter 13px / 500). */
+.audit-actor {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary-text);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: var(--fw-medium);
+  text-align: start;
+  text-decoration: underline dotted;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.audit-actor:hover {
+  text-decoration-style: solid;
+}
+
+.audit-detail {
+  word-break: break-all;
+}
+
+.audit-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-4);
+}

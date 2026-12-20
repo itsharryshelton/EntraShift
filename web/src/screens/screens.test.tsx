@@ -108,7 +108,7 @@ describe('Settings config diff', () => {
     perMailboxConcurrency: '2',
     perTenantConcurrency: '4',
     exchangeExportBatchSize: '20',
-    onedriveUploadSessionThresholdBytes: '4194304',
+    onedriveUploadSessionThresholdBytes: '4', // edited in MB (4 MB = 4,194,304 bytes)
     itemMaxRetries: '3',
     auditRetentionDays: '90',
   };

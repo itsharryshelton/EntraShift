@@ -145,6 +145,7 @@ export function TenantConnections() {
               key={role}
               role={role}
               status={status}
+              displayName={t?.displayName}
               tenantId={t?.tenantId}
               clientId={t?.clientId}
               secretExpiry={t?.secretExpiry}

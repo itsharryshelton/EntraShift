@@ -1,15 +1,18 @@
 /**
  * StatusCard (§5.1). Dual-state tenant connection container.
- *  - Disconnected: dashed Border-Gray, empty-state layout urging an OAuth
- *    Enterprise Application handshake.
+ *  - Heading: role + the tenant's display name ("Source · Contoso Ltd"), so
+ *    the engineer never doubts which customer they act on. Falls back to the
+ *    tenant ID when the name is unknown. IDs live in the details list.
+ *  - Disconnected: 2px dashed input-border, inset surface, and what to add.
  *  - Connected: solid 1px Entra Indigo border + inline green "Connected via
  *    App Reg" badge; shows Tenant ID + client-secret expiry date (metadata
  *    only — never the secret itself, per §7.4 / SoW Phase 0).
  */
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { PlugZap, ShieldCheck, ShieldAlert, Database, HardDrive } from 'lucide-react';
 import { Icon } from './Icon';
 import { Badge } from './Badge';
+import type { HeadingLevel } from './Card';
 import { formatDateTimeUtc, formatDateUtc } from '../lib/format';
 import type { TenantRole } from '@shared/contracts';
 
@@ -17,29 +20,39 @@ interface StatusCardProps {
   role: TenantRole;
   /** `loading` renders a skeleton so a pending fetch never looks "disconnected". */
   status: 'connected' | 'disconnected' | 'error' | 'loading';
+  /** Tenant display name (primary identifier); falls back to `tenantId`. */
+  displayName?: string | null;
   tenantId?: string | null;
   clientId?: string | null;
   secretExpiry?: string | null;
   lastTestedAt?: string | null;
   /** Action slot (Connect / Test / Manage buttons). */
   action?: ReactNode;
+  /** Heading level for the card title. Default 2. */
+  headingLevel?: HeadingLevel;
 }
 
-const ROLE_LABEL: Record<TenantRole, string> = {
-  source: 'Source Tenant',
-  destination: 'Destination Tenant',
+const ROLE_SHORT: Record<TenantRole, string> = {
+  source: 'Source',
+  destination: 'Destination',
 };
 
 export function StatusCard({
   role,
   status,
+  displayName,
   tenantId,
   clientId,
   secretExpiry,
   lastTestedAt,
   action,
+  headingLevel = 2,
 }: StatusCardProps) {
+  const headingId = useId();
+  const Heading = `h${headingLevel}` as const;
   const roleIcon = role === 'source' ? HardDrive : Database;
+  const name = displayName?.trim() || tenantId || null;
+  const showName = status !== 'loading' && status !== 'disconnected' && name;
 
   // Expiry proximity: warn within 30 days, error if past.
   let expiryBadge: ReactNode = null;
@@ -62,32 +75,45 @@ export function StatusCard({
     }
   }
 
+  const heading = (
+    <Heading className="status-card__role" id={headingId}>
+      <Icon icon={roleIcon} size={20} />
+      <span className="status-card__name">
+        {ROLE_SHORT[role]}
+        {showName ? (
+          <>
+            {' · '}
+            <span className={displayName?.trim() ? undefined : 'mono'}>{name}</span>
+          </>
+        ) : (
+          ' tenant'
+        )}
+      </span>
+    </Heading>
+  );
+
   if (status === 'loading') {
     return (
-      <div className="status-card status-card--loading" aria-busy="true">
-        <div className="status-card__head">
-          <span className="status-card__role">
-            <Icon icon={roleIcon} size={20} />
-            {ROLE_LABEL[role]}
-          </span>
-        </div>
-        <span className="sr-only">Loading {ROLE_LABEL[role]} connection…</span>
+      <section
+        className="status-card status-card--loading"
+        aria-labelledby={headingId}
+        aria-busy="true"
+      >
+        <div className="status-card__head">{heading}</div>
+        <span className="sr-only">Loading {ROLE_SHORT[role].toLowerCase()} tenant connection…</span>
         <div className="stack gap-2" aria-hidden="true">
           <div className="skeleton" style={{ height: 14, width: '70%' }} />
           <div className="skeleton" style={{ height: 14, width: '60%' }} />
           <div className="skeleton" style={{ height: 14, width: '40%' }} />
         </div>
-      </div>
+      </section>
     );
   }
 
   return (
-    <div className={`status-card status-card--${status}`}>
+    <section className={`status-card status-card--${status}`} aria-labelledby={headingId}>
       <div className="status-card__head">
-        <span className="status-card__role">
-          <Icon icon={roleIcon} size={20} />
-          {ROLE_LABEL[role]}
-        </span>
+        {heading}
         {status === 'connected' && (
           <Badge variant="success" icon={ShieldCheck}>
             Connected via App Reg
@@ -103,8 +129,8 @@ export function StatusCard({
       {status === 'disconnected' ? (
         <div className="status-card__empty">
           <span className="muted">
-            No {role} tenant connected. Trigger an OAuth Enterprise Application
-            handshake to link an App Registration.
+            No {role} tenant connected. Add the App Registration&apos;s tenant ID, client ID
+            and secret.
           </span>
           {action}
         </div>
@@ -112,25 +138,25 @@ export function StatusCard({
         <>
           <dl className="status-card__meta">
             <dt>Tenant ID</dt>
-            <dd>{tenantId ?? '—'}</dd>
+            <dd className="mono">{tenantId ?? '—'}</dd>
             <dt>Client ID</dt>
-            <dd>{clientId ?? '—'}</dd>
+            <dd className="mono">{clientId ?? '—'}</dd>
             <dt>Secret expiry</dt>
-            <dd>{formatDateUtc(secretExpiry)}</dd>
+            <dd className="tabular-nums">{formatDateUtc(secretExpiry)}</dd>
             {lastTestedAt !== undefined && (
               <>
                 <dt>Last tested</dt>
-                <dd>{formatDateTimeUtc(lastTestedAt)}</dd>
+                <dd className="tabular-nums">{formatDateTimeUtc(lastTestedAt)}</dd>
               </>
             )}
           </dl>
-          <div className="row spread gap-3" style={{ marginTop: 'var(--space-4)' }}>
+          <div className="row spread gap-3 wrap" style={{ marginTop: 'var(--space-4)' }}>
             <div className="row gap-2">{expiryBadge}</div>
-            <div className="row gap-2">{action}</div>
+            <div className="row gap-2 wrap">{action}</div>
           </div>
         </>
       )}
-    </div>
+    </section>
   );
 }
 

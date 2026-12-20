@@ -18,7 +18,14 @@ const ROWS: Row[] = [
 
 const COLUMNS: Column<Row>[] = [
   { key: 'name', header: 'Name', sortValue: (r) => r.name, cell: (r) => r.name },
-  { key: 'size', header: 'Size', sortValue: (r) => r.size, cell: (r) => String(r.size ?? '—') },
+  {
+    key: 'size',
+    header: <abbr title="Size in bytes">Size</abbr>,
+    sortLabel: 'Size',
+    align: 'end',
+    sortValue: (r) => r.size,
+    cell: (r) => String(r.size ?? '—'),
+  },
   { key: 'act', header: 'Actions', cell: (r) => <button>Edit {r.name}</button> },
 ];
 
@@ -66,20 +73,104 @@ describe('sortRows', () => {
 });
 
 describe('DataGrid', () => {
-  it('sorts from the header button and reflects it in aria-sort', async () => {
+  it('sorts from the header button and sets aria-sort on the active column only', async () => {
     const user = userEvent.setup();
     render(<DataGrid columns={COLUMNS} rows={ROWS} rowKey={(r) => r.id} />);
     const nameHeader = screen.getByRole('columnheader', { name: /Name/ });
-    expect(nameHeader).toHaveAttribute('aria-sort', 'none');
+    const sizeHeader = screen.getByRole('columnheader', { name: /Size/ });
+    expect(nameHeader).not.toHaveAttribute('aria-sort');
     expect(screen.getByRole('columnheader', { name: 'Actions' })).not.toHaveAttribute('aria-sort');
 
     await user.click(within(nameHeader).getByRole('button'));
     expect(nameHeader).toHaveAttribute('aria-sort', 'ascending');
     expect(names()).toEqual(['alpha', 'Bravo', 'Charlie']);
+    // Focus stays on the header button that was activated.
+    expect(within(nameHeader).getByRole('button')).toHaveFocus();
 
     await user.click(within(nameHeader).getByRole('button'));
     expect(nameHeader).toHaveAttribute('aria-sort', 'descending');
     expect(names()).toEqual(['Charlie', 'Bravo', 'alpha']);
+
+    await user.click(within(sizeHeader).getByRole('button'));
+    expect(sizeHeader).toHaveAttribute('aria-sort', 'ascending');
+    expect(nameHeader).not.toHaveAttribute('aria-sort');
+  });
+
+  it('announces each sort once in a status region, using sortLabel', async () => {
+    const user = userEvent.setup();
+    render(<DataGrid columns={COLUMNS} rows={ROWS} rowKey={(r) => r.id} caption="Users" />);
+    const status = screen.getByRole('status');
+    expect(status).toBeEmptyDOMElement();
+    await user.click(within(screen.getByRole('columnheader', { name: /Size/ })).getByRole('button'));
+    expect(status).toHaveTextContent('Sorted by Size, ascending');
+    await user.click(within(screen.getByRole('columnheader', { name: /Size/ })).getByRole('button'));
+    expect(status).toHaveTextContent('Sorted by Size, descending');
+    // The table itself is not a live region.
+    expect(screen.getByRole('table')).not.toHaveAttribute('aria-live');
+  });
+
+  it('right-aligns end columns (header and cells)', () => {
+    render(<DataGrid columns={COLUMNS} rows={ROWS} rowKey={(r) => r.id} />);
+    expect(screen.getByRole('columnheader', { name: /Size/ })).toHaveClass('col-end');
+    expect(screen.getByText('30').closest('td')).toHaveClass('col-end');
+    expect(screen.getByText('Charlie').closest('td')).not.toHaveClass('col-end');
+  });
+
+  it('wraps the table in a named, focusable scroll region, bounded for long grids', () => {
+    const many = Array.from({ length: 20 }, (_, i) => ({ id: `r${i}`, name: `User ${i}`, size: i }));
+    const { rerender } = render(
+      <DataGrid columns={COLUMNS} rows={ROWS} rowKey={(r) => r.id} caption="Users" />,
+    );
+    const region = screen.getByRole('region', { name: 'Users' });
+    expect(region).toHaveAttribute('tabindex', '0');
+    expect(region.style.maxBlockSize).toBe('');
+
+    rerender(<DataGrid columns={COLUMNS} rows={many} rowKey={(r) => r.id} caption="Users" />);
+    expect(screen.getByRole('region', { name: 'Users' }).style.maxBlockSize).toBe('min(70vh, 720px)');
+
+    rerender(
+      <DataGrid columns={COLUMNS} rows={many} rowKey={(r) => r.id} caption="Users" maxBlockSize={null} />,
+    );
+    expect(screen.getByRole('region', { name: 'Users' }).style.maxBlockSize).toBe('');
+  });
+
+  it('toggles selection from anywhere in the checkbox cell (label fills the cell)', async () => {
+    const user = userEvent.setup();
+    render(<SelectableGrid />);
+    const checkbox = screen.getByLabelText('Select Charlie');
+    const label = checkbox.closest('label')!;
+    expect(label).toHaveClass('data-grid__check');
+    expect(label.closest('td')).toHaveClass('data-grid__select');
+    await user.click(label);
+    expect(screen.getByTestId('sel')).toHaveTextContent('a');
+    expect(checkbox.closest('tr')).toHaveClass('data-grid__row--selected');
+  });
+
+  it('expands a detail row from its disclosure button or Enter', async () => {
+    const user = userEvent.setup();
+    render(
+      <DataGrid
+        columns={COLUMNS}
+        rows={ROWS}
+        rowKey={(r) => r.id}
+        renderExpanded={(r) => (r.size == null ? null : <p>Detail for {r.name}</p>)}
+        expandLabel={(r) => `Show detail for ${r.name}`}
+      />,
+    );
+    // No disclosure for a row without detail.
+    expect(screen.queryByRole('button', { name: 'Show detail for alpha' })).toBeNull();
+    const toggle = screen.getByRole('button', { name: 'Show detail for Charlie' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const detail = screen.getByText('Detail for Charlie').closest('tr')!;
+    expect(toggle).toHaveAttribute('aria-controls', detail.id);
+    expect(detail).toHaveClass('data-grid__detail');
+
+    const bravoRow = screen.getByText('Bravo').closest('tr')!;
+    bravoRow.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('Detail for Bravo')).toBeInTheDocument();
   });
 
   it('selects rows, and select-all only takes selectable rows (indeterminate in between)', async () => {

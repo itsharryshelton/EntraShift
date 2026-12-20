@@ -5,7 +5,8 @@
 
 /* ==================================================================== *
  * Button (§7.1) — variants; loading keeps label + inline spinner;
- * disabled 50% opacity + not-allowed.
+ * disabled 50% opacity + not-allowed. min-block-size (not height) so text
+ * zoom and wrapping never clip the label. :active = pressed.
  * ==================================================================== */
 .btn {
   display: inline-flex;
@@ -13,12 +14,12 @@
   justify-content: center;
   gap: var(--space-2);
   padding: 0 var(--space-4);
-  height: 36px;
+  min-block-size: 36px;
   border: 1px solid transparent;
   border-radius: var(--radius-input);
   font-weight: var(--fw-medium);
   font-size: var(--fs-base);
-  line-height: 1;
+  line-height: 1.2;
   white-space: nowrap;
   transition:
     background-color var(--motion-fast) var(--ease),
@@ -27,12 +28,12 @@
   user-select: none;
 }
 .btn--sm {
-  height: 30px;
+  min-block-size: 32px;
   padding: 0 var(--space-3);
   font-size: var(--fs-sm);
 }
 .btn--lg {
-  height: 44px;
+  min-block-size: 44px;
   padding: 0 var(--space-6);
   font-size: var(--fs-md);
 }
@@ -40,61 +41,82 @@
   width: 100%;
 }
 
+/* Interactive = not disabled and not busy (loading uses aria-disabled). */
 .btn--primary {
   background: var(--color-primary);
   color: var(--color-text-on-accent);
 }
-.btn--primary:hover:not(:disabled) {
+.btn--primary:where(:not(:disabled, [aria-disabled='true'])):hover {
   background: var(--color-primary-hover);
+}
+.btn--primary:where(:not(:disabled, [aria-disabled='true'])):active {
+  background: var(--color-primary-active);
 }
 
 .btn--secondary {
   background: var(--color-surface);
   color: var(--color-text-primary);
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-input);
 }
-.btn--secondary:hover:not(:disabled) {
+.btn--secondary:where(:not(:disabled, [aria-disabled='true'])):hover {
   background: var(--color-surface-2);
   border-color: var(--color-text-muted);
+}
+.btn--secondary:where(:not(:disabled, [aria-disabled='true'])):active {
+  background: color-mix(in srgb, var(--color-text-primary) 8%, var(--color-surface));
 }
 
 .btn--ghost {
   background: transparent;
   color: var(--color-text-secondary);
 }
-.btn--ghost:hover:not(:disabled) {
+.btn--ghost:where(:not(:disabled, [aria-disabled='true'])):hover {
   background: var(--color-surface-2);
+  color: var(--color-text-primary);
+}
+.btn--ghost:where(:not(:disabled, [aria-disabled='true'])):active {
+  background: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
   color: var(--color-text-primary);
 }
 
 .btn--danger {
   background: var(--color-danger-fill);
-  color: #fff;
+  color: var(--color-text-on-accent);
 }
-.btn--danger:hover:not(:disabled) {
+.btn--danger:where(:not(:disabled, [aria-disabled='true'])):hover {
   background: var(--color-danger-fill-hover);
 }
+.btn--danger:where(:not(:disabled, [aria-disabled='true'])):active {
+  background: color-mix(in srgb, var(--color-danger-fill-hover) 82%, black);
+}
+
+/* Quiet destructive action (row actions, secondary placements). */
+.btn--danger-ghost {
+  background: transparent;
+  color: var(--color-error-text);
+}
+.btn--danger-ghost:where(:not(:disabled, [aria-disabled='true'])):hover {
+  background: var(--color-error-subtle);
+}
+.btn--danger-ghost:where(:not(:disabled, [aria-disabled='true'])):active {
+  background: color-mix(in srgb, var(--color-error) 18%, var(--color-error-subtle));
+}
+
 /* Router links rendered as buttons (ButtonLink). */
 .btn--link,
 .btn--link:hover {
   text-decoration: none;
-}
-.btn--link.btn--primary:hover {
-  background: var(--color-primary-hover);
-}
-.btn--link.btn--secondary:hover {
-  background: var(--color-surface-2);
-  border-color: var(--color-text-muted);
-}
-.btn--link.btn--ghost:hover {
-  background: var(--color-surface-2);
-  color: var(--color-text-primary);
 }
 
 .btn:disabled,
 .btn[aria-disabled='true'] {
   opacity: 0.5;
   cursor: not-allowed;
+}
+/* Busy (loading): keep full strength so the spinner + label read clearly. */
+.btn[aria-busy='true'] {
+  opacity: 0.85;
+  cursor: progress;
 }
 
 .btn__spinner {
@@ -117,6 +139,32 @@
   }
 }
 
+/* Shared 32×32 icon close button (Banner, Toast, Modal). */
+.close-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  padding: 0;
+  margin: -6px -6px -6px 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-input);
+  color: var(--color-text-muted);
+  transition:
+    background-color var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+.close-btn:hover {
+  color: var(--color-text-primary);
+  background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+}
+.close-btn:active {
+  background: color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+}
+
 /* ==================================================================== *
  * Input (§7.3) — inline error crimson border + icon + text; mono for secrets.
  * ==================================================================== */
@@ -131,7 +179,7 @@
   color: var(--color-text-primary);
 }
 .field__label .field__req {
-  color: var(--color-error);
+  color: var(--color-error-text);
   margin-left: 2px;
 }
 .field__hint {
@@ -145,11 +193,11 @@
 }
 .input {
   width: 100%;
-  height: 36px;
+  min-block-size: 36px;
   padding: 0 var(--space-3);
   background: var(--color-surface);
   color: var(--color-text-primary);
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border-input);
   border-radius: var(--radius-input);
   transition: border-color var(--motion-fast) var(--ease);
 }
@@ -167,26 +215,28 @@
   letter-spacing: 0.02em;
 }
 .input--has-icon {
-  padding-right: 38px;
+  padding-right: 40px;
 }
 .input:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.input--error {
+.input--error,
+.input[aria-invalid='true'] {
   border-color: var(--color-error);
 }
-.input--error:focus {
+.input--error:focus,
+.input[aria-invalid='true']:focus {
   border-color: var(--color-error);
 }
 .input__icon-btn {
   position: absolute;
-  right: 4px;
+  right: 2px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   color: var(--color-text-secondary);
   background: transparent;
   border: none;
@@ -196,12 +246,108 @@
   color: var(--color-text-primary);
   background: var(--color-surface-2);
 }
+.input__icon-btn:active {
+  background: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
+}
 .field__error {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: var(--fs-xs);
   color: var(--color-error-text);
+}
+.field__error svg {
+  flex: none;
+}
+
+/* ==================================================================== *
+ * Select (filter dropdowns) — native <select>, same box as .input.
+ * ==================================================================== */
+.select {
+  min-block-size: 36px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--color-border-input);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  accent-color: var(--color-primary);
+}
+.select:hover:not(:disabled) {
+  border-color: var(--color-text-muted);
+}
+.select:focus {
+  border-color: var(--color-primary);
+}
+
+/* ==================================================================== *
+ * Segmented — a native radio group (fieldset). One tab stop, arrow keys
+ * move the selection; the checked segment is styled via :has(:checked).
+ * ==================================================================== */
+.segmented {
+  display: inline-flex;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  border: 1px solid var(--color-border-input);
+  border-radius: var(--radius-input);
+  overflow: hidden;
+  background: var(--color-surface);
+}
+.segmented__option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: 32px;
+  padding: 0 var(--space-3);
+  border-inline-end: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+.segmented__option:last-of-type {
+  border-inline-end: none;
+}
+/* The radio stays in the accessibility tree and focus order, just invisible. */
+.segmented__input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.segmented__option:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text-primary);
+}
+.segmented__option:active {
+  background: color-mix(in srgb, var(--color-text-primary) 8%, var(--color-surface));
+}
+.segmented__option:has(:checked) {
+  background: var(--color-primary);
+  color: var(--color-text-on-accent);
+}
+.segmented__option:has(:checked):active {
+  background: var(--color-primary-active);
+}
+/* Focus: ring around the whole control (outside the clipped segments), plus
+   an inset on-accent ring so the focused, checked segment is identifiable. */
+.segmented:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+.segmented__option:has(:focus-visible) {
+  box-shadow: inset 0 0 0 2px var(--color-text-on-accent);
+}
+.segmented__count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
 }
 
 /* ==================================================================== *
@@ -217,13 +363,19 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-6);
   border-bottom: 1px solid var(--color-border);
 }
+.card__heading {
+  min-width: 0;
+}
 .card__title {
+  margin: 0;
   font-size: var(--fs-md);
   font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
 }
 .card__subtitle {
   font-size: var(--fs-sm);
@@ -244,14 +396,17 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 22px;
+  min-block-size: 22px;
   padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
-  line-height: 1;
+  line-height: 1.2;
   white-space: nowrap;
   border: 1px solid transparent;
+}
+.badge svg {
+  flex: none;
 }
 .badge--neutral {
   background: var(--color-surface-2);
@@ -275,174 +430,316 @@
 }
 .badge--info {
   background: var(--color-info-subtle);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   border-color: color-mix(in srgb, var(--color-primary) 30%, transparent);
-}
-/* Indigo solid (e.g. delta-pass count) — white text on indigo is AA-safe. */
-.badge--indigo-solid {
-  background: var(--color-primary);
-  color: #fff;
 }
 
 /* ==================================================================== *
- * WorkloadPill (§5.2) — ACTIVE = Indigo fill white text. NEVER white-on-cyan.
+ * WorkloadPill (§5.2) — the interactive toggle is the only coloured form:
+ * ACTIVE = Indigo fill + on-accent text. NEVER white-on-cyan.
  * ==================================================================== */
 .workload-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  min-block-size: 32px;
   padding: 0 var(--space-3);
   border-radius: var(--radius-pill);
   font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
-  border: 1px solid var(--color-border-strong);
-  background: var(--color-surface-2);
+  border: 1px solid var(--color-border-input);
+  background: var(--color-surface);
   color: var(--color-text-secondary);
+  cursor: pointer;
   transition:
     background-color var(--motion-fast) var(--ease),
     color var(--motion-fast) var(--ease),
     border-color var(--motion-fast) var(--ease);
 }
-button.workload-pill {
-  cursor: pointer;
-}
-button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
+.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   border-color: var(--color-text-muted);
   color: var(--color-text-primary);
 }
+.workload-pill:active:not(:disabled) {
+  background: color-mix(in srgb, var(--color-text-primary) 8%, var(--color-surface));
+}
 .workload-pill--active {
   background: var(--color-primary); /* Entra Indigo fill */
-  color: #fff; /* white text — AA-safe on indigo */
+  color: var(--color-text-on-accent);
   border-color: var(--color-primary);
+}
+.workload-pill--active:active:not(:disabled) {
+  background: var(--color-primary-active);
 }
 .workload-pill:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
+/* Static workload label (tables, reports): icon + text, no fill or border. */
+.workload-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+.workload-label--off {
+  color: var(--color-text-muted);
+}
 
 /* ==================================================================== *
- * DataGrid (§5.2) — zebra, 8/12 padding, skeleton rows, horiz scroll <1024.
+ * DataGrid (§5.2) — scroll region, sticky header, zebra, row states,
+ * skeleton rows, horizontal scroll <1024px (§6.2).
  * ==================================================================== */
 .grid-scroll {
   width: 100%;
-  overflow-x: auto; /* intact columns below 1024px (§6.2) */
+  overflow: auto; /* intact columns below 1024px (§6.2); bounded via max-block-size */
+  overscroll-behavior-inline: contain;
+}
+.grid-scroll:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
 }
 .data-grid {
   width: 100%;
-  border-collapse: collapse;
+  /* separate + 0 spacing: sticky header cells do not work with collapse. */
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: var(--fs-sm);
 }
 .data-grid thead th {
   position: sticky;
-  top: 0;
-  z-index: 1;
-  text-align: left;
+  inset-block-start: 0;
+  z-index: var(--z-sticky);
+  text-align: start;
   font-weight: var(--fw-medium);
   color: var(--color-text-secondary);
   background: var(--color-surface-2);
   padding: var(--grid-cell-py) var(--grid-cell-px);
   border-bottom: 1px solid var(--color-border);
   white-space: nowrap;
+}
+/* The sort button supplies the padding and fills the cell. */
+.data-grid thead th:has(> .data-grid__sort) {
+  padding: 0;
 }
 .data-grid tbody td {
   padding: var(--grid-cell-py) var(--grid-cell-px);
   border-bottom: 1px solid var(--color-border);
   color: var(--color-text-primary);
   vertical-align: middle;
-}
-/* Zebra striping: #FFFFFF / #F8FAFC (light), surface / surface-2 tokens. */
-.data-grid tbody tr:nth-child(odd) td {
   background: var(--color-surface);
 }
-.data-grid tbody tr:nth-child(even) td {
-  background: var(--color-surface-2);
+/* Zebra (class-based so detail rows don't shift the stripes). */
+.data-grid tbody tr.data-grid__row--alt > td {
+  background: var(--row-alt);
 }
-.data-grid tbody tr:hover td {
-  background: var(--color-primary-subtle);
+/* Hover only when rows do something. */
+.data-grid--interactive tbody tr[data-row]:hover > td {
+  background: var(--row-hover);
+}
+.data-grid tbody tr.data-grid__row--selected > td {
+  background: var(--row-selected);
+}
+.data-grid tbody tr.data-grid__row--selected > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-primary-text);
+}
+/* Keyboard row focus (roving tabindex): outline only, no tint. */
+.data-grid tbody tr:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
 }
 .data-grid td.mono,
 .data-grid th.mono {
   font-family: var(--font-mono);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
 }
 .data-grid .col-actions {
-  text-align: right;
+  text-align: end;
   white-space: nowrap;
+}
+/* Numeric columns: right-aligned, tabular figures. */
+.data-grid .col-end {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
 }
 .data-grid__skeleton {
   height: 14px;
   width: 100%;
 }
-.data-grid tbody tr.data-grid__row--selected td {
-  background: var(--color-primary-subtle);
+
+/* Checkbox column: the label fills the cell, so the target is ≥ 32px. */
+.data-grid .data-grid__select {
+  width: 44px;
+  padding: 0;
 }
-/* Keyboard row focus (roving tabindex): ring inside the row + tint. */
-.data-grid tbody tr:focus-visible {
-  outline: 2px solid var(--focus-ring-color);
-  outline-offset: -2px;
+.data-grid__check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 36px;
+  min-inline-size: 44px;
+  cursor: pointer;
 }
-.data-grid tbody tr:focus-visible td {
-  background: var(--color-primary-subtle);
+.data-grid__check:has(input:disabled) {
+  cursor: not-allowed;
 }
-.data-grid__select {
-  width: 40px;
-}
-.data-grid__select input {
+.data-grid__check input {
   accent-color: var(--color-primary);
   width: 16px;
   height: 16px;
-  vertical-align: middle;
+  margin: 0;
+  cursor: inherit;
 }
+
+/* Header sort button: fills the cell, keeps the column name as its label. */
 .data-grid__sort {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 0;
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: var(--grid-cell-py) var(--grid-cell-px);
   border: none;
   background: transparent;
   font: inherit;
   font-weight: var(--fw-medium);
   color: inherit;
+  text-align: inherit;
+}
+.data-grid .col-end > .data-grid__sort {
+  justify-content: flex-end;
+  flex-direction: row-reverse; /* arrow before the label, label flush with the numbers */
 }
 .data-grid__sort:hover,
 .data-grid__sort--active {
   color: var(--color-text-primary);
 }
+.data-grid__sort--active {
+  color: var(--color-primary-text);
+}
+.data-grid__sort:active {
+  background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+}
+
+/* Expandable rows. */
+.data-grid .data-grid__expand {
+  width: 40px;
+  padding-inline: var(--space-1);
+}
+.data-grid__expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  border: none;
+  border-radius: var(--radius-input);
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+.data-grid__expand-btn:hover {
+  background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+  color: var(--color-text-primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .data-grid__expand-btn svg {
+    transition: transform var(--motion-fast) var(--ease);
+  }
+}
+.data-grid__expand-btn[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.data-grid tbody tr.data-grid__detail > td {
+  background: var(--color-surface-2);
+  padding: var(--space-3) var(--grid-cell-px) var(--space-4) calc(var(--grid-cell-px) + 40px);
+}
 
 /* ==================================================================== *
- * ProgressBar (§5.3) — 6px track, Indigo→Cyan gradient fill, phase text.
+ * ProgressBar (§5.3) — native <progress>, fully restyled. 6px track; fill
+ * colour by tone. Keep the -webkit- and -moz- pseudo-element rules separate
+ * (a grouped selector would be dropped) and style each exactly once; state
+ * differences go through custom properties on the element.
  * ==================================================================== */
 .progress {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-inline-size: 0;
 }
-.progress__track {
-  position: relative;
-  height: 6px;
-  width: 100%;
+.progress__bar {
+  --progress-bar-radius: var(--radius-pill);
+  --progress-bar-fill: var(--progress-fill);
+  --progress-bar-indeterminate-size: 30%;
+  --progress-bar-indeterminate-duration: 1.5s;
+  appearance: none;
+  display: block;
+  inline-size: 100%;
+  block-size: 6px;
+  border: 0 solid;
+  border-radius: var(--progress-bar-radius);
   background: var(--progress-track);
-  border-radius: var(--radius-pill);
-  overflow: hidden;
+  color: inherit;
+  overflow: clip;
+  /* Lets the indeterminate fill position itself in track units (cqi). */
+  container-type: inline-size;
 }
-.progress__fill {
-  height: 100%;
-  background: var(--progress-fill);
-  border-radius: var(--radius-pill);
-  transition: width var(--motion-base) var(--ease);
+/* Tone → fill. `active` keeps the Indigo→Cyan gradient (data in motion). */
+.progress--idle .progress__bar {
+  --progress-bar-fill: transparent;
 }
-/* Indeterminate (total unknown) — animated sweep, static under reduced motion. */
-.progress__fill--indeterminate {
-  width: 35% !important;
-  animation: progress-sweep 1.4s var(--ease) infinite;
+.progress--success .progress__bar {
+  --progress-bar-fill: var(--color-success);
 }
-@keyframes progress-sweep {
-  0% {
-    transform: translateX(-120%);
+.progress--warning .progress__bar {
+  --progress-bar-fill: var(--color-warning);
+}
+.progress--error .progress__bar {
+  --progress-bar-fill: var(--color-error);
+}
+.progress--neutral .progress__bar {
+  --progress-bar-fill: var(--color-text-muted);
+}
+.progress__bar:indeterminate {
+  --progress-bar-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-duration)
+    infinite linear;
+}
+.progress__bar:dir(rtl):indeterminate {
+  --progress-bar-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-duration)
+    infinite linear reverse;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Slow the sweep instead of stopping it (a stopped fill would read as empty or full). */
+  .progress__bar {
+    --progress-bar-indeterminate-duration: 10s;
   }
-  100% {
-    transform: translateX(320%);
+}
+.progress__bar::-webkit-progress-bar {
+  background: transparent;
+}
+.progress__bar::-webkit-progress-value {
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size var(--motion-base) var(--ease);
+  animation: var(--progress-bar-animation, none);
+}
+.progress__bar::-moz-progress-bar {
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  animation: var(--progress-bar-animation, none);
+}
+@keyframes progress-bar-indeterminate {
+  from,
+  to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto; /* physical left in RTL too (Chromium) */
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
   }
 }
 .progress__meta {
@@ -451,29 +748,69 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   gap: var(--space-3);
   font-size: var(--fs-xs);
   color: var(--color-text-secondary);
+  min-inline-size: 0;
 }
 .progress__phase {
   font-weight: var(--fw-medium);
   color: var(--color-text-primary);
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-[data-reduced-motion='true'] .progress__fill--indeterminate,
-[data-reduced-motion='true'] .progress__fill {
-  animation: none;
-  transition: none;
+
+/* ==================================================================== *
+ * Meter (budget / quota gauge) — state colours from the warning level,
+ * always with a text note + icon.
+ * ==================================================================== */
+.meter {
+  --meter-fill: var(--color-primary-text);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
-@media (prefers-reduced-motion: reduce) {
-  .progress__fill--indeterminate {
-    animation: none;
-    width: 100% !important;
-    opacity: 0.6;
-  }
-  .progress__fill {
-    transition: none;
-  }
+.meter--warning {
+  --meter-fill: var(--color-warning-text);
+}
+.meter--danger {
+  --meter-fill: var(--color-error-text);
+}
+.meter__head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--fs-sm);
+}
+.meter__value {
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+}
+.meter__track {
+  block-size: 6px;
+  background: var(--progress-track);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.meter__fill {
+  block-size: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--meter-fill);
+}
+.meter__note {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  font-size: var(--fs-xs);
+  color: var(--meter-fill);
+}
+.meter__note svg {
+  flex: none;
+  margin-top: 1px;
 }
 
 /* ==================================================================== *
  * Banner (§7.3) — 4px functional-state left border, icon + message.
+ * Bright state hues for borders only; icons use the text-safe -text tokens.
  * ==================================================================== */
 .banner {
   display: flex;
@@ -512,39 +849,28 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   background: var(--color-info-subtle);
 }
 .banner--info .banner__icon {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 .banner--success {
   border-left-color: var(--color-success);
   background: var(--color-success-subtle);
 }
 .banner--success .banner__icon {
-  color: var(--color-success);
+  color: var(--color-success-text);
 }
 .banner--warning {
   border-left-color: var(--color-warning);
   background: var(--color-warning-subtle);
 }
 .banner--warning .banner__icon {
-  color: var(--color-warning);
+  color: var(--color-warning-text);
 }
 .banner--error {
   border-left-color: var(--color-error);
   background: var(--color-error-subtle);
 }
 .banner--error .banner__icon {
-  color: var(--color-error);
-}
-.banner__close {
-  flex: none;
-  background: transparent;
-  border: none;
-  color: var(--color-text-muted);
-  padding: 2px;
-  border-radius: var(--radius-input);
-}
-.banner__close:hover {
-  color: var(--color-text-primary);
+  color: var(--color-error-text);
 }
 
 /* ==================================================================== *
@@ -554,37 +880,48 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   position: fixed;
   right: var(--space-6);
   bottom: var(--space-6);
-  /* Above the modal overlay so feedback from a dialog action stays visible. */
-  z-index: 400;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  z-index: var(--z-toast);
   width: 360px;
   max-width: calc(100vw - 2 * var(--space-6));
+  max-height: calc(100dvh - 2 * var(--space-6));
+  overflow-y: auto;
   pointer-events: none;
 }
 .toast-stack {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-}
-.toast-stack:empty {
-  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .toast {
   pointer-events: auto;
-}
-.toast {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-left-width: 4px;
   border-radius: var(--radius-card);
   box-shadow: var(--elevation-2);
-  animation: toast-in var(--motion-base) var(--ease);
+  transition: opacity 140ms var(--ease);
+}
+.toast--leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toast {
+    animation: toast-in var(--motion-base) var(--ease);
+    transition:
+      opacity 140ms var(--ease),
+      transform 140ms var(--ease);
+  }
+  .toast--leaving {
+    transform: translateX(8px);
+  }
 }
 @keyframes toast-in {
   from {
@@ -596,19 +933,19 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   border-left-color: var(--color-success);
 }
 .toast--success .toast__icon {
-  color: var(--color-success);
+  color: var(--color-success-text);
 }
 .toast--info {
   border-left-color: var(--color-primary);
 }
 .toast--info .toast__icon {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 .toast--error {
   border-left-color: var(--color-error);
 }
 .toast--error .toast__icon {
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 .toast__icon {
   flex: none;
@@ -626,52 +963,79 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
 .toast__msg {
   color: var(--color-text-secondary);
   margin-top: 2px;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 .toast__close {
-  flex: none;
-  background: transparent;
-  border: none;
-  color: var(--color-text-muted);
-  padding: 2px;
-}
-.toast__close:hover {
-  color: var(--color-text-primary);
+  margin: -6px -4px -6px 0;
 }
 
 /* ==================================================================== *
- * Modal (§6.3, §7.3) — 12px radius, elevation 3; destructive confirm.
+ * Modal (§6.3, §7.3) — native <dialog> in the top layer; 12px radius,
+ * elevation 3. No z-index: the top layer stacks above everything.
  * ==================================================================== */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 300;
-  background: rgb(15 23 42 / 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-6);
-  animation: overlay-in var(--motion-fast) var(--ease);
-}
-@keyframes overlay-in {
-  from {
-    opacity: 0;
-  }
-}
 .modal {
-  width: 100%;
-  max-width: 520px;
+  /* Reset the UA dialog box; `display` only applies while [open]. */
+  padding: 0;
+  inline-size: min(520px, 100% - 2 * var(--space-6));
+  max-inline-size: none;
+  max-block-size: calc(100dvh - 2 * var(--space-12));
   background: var(--color-surface);
+  color: var(--color-text-primary);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-modal);
   box-shadow: var(--elevation-3);
+  overflow: hidden;
+}
+.modal[open] {
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 2 * var(--space-12));
+}
+.modal:focus {
+  outline: none;
 }
 .modal--wide {
-  max-width: 720px;
+  inline-size: min(720px, 100% - 2 * var(--space-6));
 }
+/* Stop scroll chaining to the page behind (both rules are needed). */
+.modal:modal {
+  overscroll-behavior: contain;
+}
+.modal::backdrop {
+  background: rgb(15 23 42 / 0.55);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Entry animation (no exit: the dialog unmounts on close). Fade for
+   everyone, rise only without a reduced-motion preference. */
+.modal[open],
+.modal[open]::backdrop {
+  transition-property: opacity, transform, background-color;
+  transition-duration: var(--motion-base);
+  transition-timing-function: var(--ease);
+}
+@starting-style {
+  .modal[open] {
+    opacity: 0;
+  }
+  .modal[open]::backdrop {
+    background-color: rgb(15 23 42 / 0);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .modal[open] {
+      transform: translateY(8px) scale(0.98);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal[open],
+  .modal[open]::backdrop {
+    transition-duration: 0.1s;
+  }
+}
+
 .modal__header {
   display: flex;
   align-items: center;
@@ -682,25 +1046,56 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
 .modal__title {
   font-size: var(--fs-md);
   font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
   flex: 1;
+  margin: 0;
 }
 .modal__body {
   padding: var(--space-6);
   overflow-y: auto;
+  min-block-size: 0;
 }
 .modal__form {
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  min-block-size: 0;
 }
 .modal__description {
   font-size: var(--fs-sm);
   color: var(--color-text-secondary);
   margin-bottom: var(--space-4);
 }
+.modal__error {
+  padding: 0 var(--space-6) var(--space-4);
+}
+.modal__error:empty {
+  display: none;
+}
+.modal__discard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-warning-subtle);
+}
+.modal__discard-msg {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--color-text-primary);
+}
+.modal__discard-msg svg {
+  color: var(--color-warning-text);
+}
 .modal__footer {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-6);
   border-top: 1px solid var(--color-border);
@@ -715,6 +1110,18 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   color: var(--color-text-primary);
   font-size: var(--fs-sm);
   margin-bottom: var(--space-4);
+}
+.modal__consequence-icon {
+  flex: none;
+  color: var(--color-error-text);
+}
+/* Non-destructive confirmations (start, retry): neutral, not red. */
+.modal__consequence--neutral {
+  background: var(--color-surface-2);
+  border-color: var(--color-border);
+}
+.modal__consequence--neutral .modal__consequence-icon {
+  color: var(--color-text-secondary);
 }
 
 /* ==================================================================== *
@@ -749,7 +1156,8 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   transition: border-color var(--motion-fast) var(--ease);
 }
 .status-card--disconnected {
-  border: 2px dashed var(--color-border); /* dotted/dashed Border Gray (§5.1) */
+  border: 2px dashed var(--color-border-input);
+  background: var(--color-surface-2);
 }
 .status-card--connected {
   border: 1px solid var(--color-primary); /* solid 1px Entra Indigo (§5.1) */
@@ -764,6 +1172,7 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-3);
   margin-bottom: var(--space-3);
 }
@@ -771,8 +1180,18 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
   font-weight: var(--fw-bold);
   font-size: var(--fs-md);
+  line-height: var(--lh-tight);
+}
+.status-card__role svg {
+  flex: none;
+}
+.status-card__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .status-card__meta {
   display: grid;
@@ -783,17 +1202,20 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   margin-top: var(--space-3);
 }
 .status-card__meta dt {
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
 .status-card__meta dd {
   color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+.status-card__meta dd.mono {
   font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  word-break: break-all;
+  font-size: var(--fs-sm);
 }
 .status-card__empty {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-3);
   color: var(--color-text-secondary);
   font-size: var(--fs-sm);
@@ -831,11 +1253,81 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   margin-left: auto;
 }
 
-/* Sparkline (dashboard throughput) */
+/* ==================================================================== *
+ * Sparkline (dashboard throughput) — accent line, last-point dot,
+ * start / peak / end labels, "View data" table.
+ * ==================================================================== */
 .sparkline {
-  width: 100%;
-  height: 48px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  inline-size: 100%;
+}
+.sparkline__plot {
+  position: relative;
+}
+.sparkline__svg {
   display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+.sparkline__dot {
+  position: absolute;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--color-accent-line);
+  box-shadow: 0 0 0 2px var(--color-surface);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.sparkline__axis {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.sparkline__peak {
+  color: var(--color-text-primary);
+  font-weight: var(--fw-medium);
+}
+.sparkline__data {
+  font-size: var(--fs-xs);
+}
+.sparkline__data summary {
+  inline-size: fit-content;
+  color: var(--color-primary-text);
+  cursor: pointer;
+}
+.sparkline__table-wrap {
+  max-block-size: 240px;
+  overflow: auto;
+  margin-top: var(--space-2);
+}
+.sparkline__table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.sparkline__table th,
+.sparkline__table td {
+  padding: 2px var(--space-2);
+  text-align: start;
+  border-bottom: 1px solid var(--color-border);
+  font-weight: var(--fw-regular);
+}
+.sparkline__table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-weight: var(--fw-medium);
+}
+.sparkline__table .col-end {
+  text-align: end;
 }
 
 /* Utility layout helpers */

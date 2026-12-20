@@ -13,7 +13,6 @@
  */
 import {
   Activity,
-  AlertTriangle,
   CheckCircle2,
   Gauge,
   PlugZap,
@@ -33,6 +32,7 @@ import {
   Freshness,
   WorkloadPill,
   Segmented,
+  Meter,
 } from '../components';
 import { useAsync } from '../lib/useAsync';
 import { usePoll, getPollIntervalMs } from '../lib/usePoll';
@@ -170,6 +170,7 @@ export function Dashboard() {
                 key={role}
                 role={role}
                 status={loading ? 'loading' : (t?.status ?? 'disconnected')}
+                displayName={t?.displayName}
                 tenantId={t?.tenantId}
                 clientId={t?.clientId}
                 secretExpiry={t?.secretExpiry}
@@ -381,6 +382,9 @@ export function ThroughputTrend({
           <>
             <Sparkline
               data={current.points.map((p) => p.bytes)}
+              times={current.points.map((p) => p.start)}
+              formatValue={(v) => formatBytes(v)}
+              valueLabel="Data migrated"
               ariaLabel={`Bytes migrated per ${bucket}, ${WINDOW_LABEL[window]}: ${formatBytes(current.totals.bytes)} in total`}
             />
             <span className="metric__sub">
@@ -418,35 +422,17 @@ function MetricPlaceholder({ failed }: { failed: boolean }) {
 }
 
 export function BudgetMeter({ label, used, limit }: { label: string; used: number; limit: number }) {
-  const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
-  const tone = pct >= 85 ? 'danger' : pct >= 70 ? 'warn' : '';
   return (
-    <div className="meter">
-      <div className="meter__head">
-        <span className="text-sm">{label}</span>
-        <span className="text-xs muted tabular-nums">
-          {formatCount(used)} / {formatCount(limit)} ({pct}%)
-        </span>
-      </div>
-      <div
-        className="meter__track"
-        role="meter"
-        aria-label={`${label} used today`}
-        aria-valuemin={0}
-        aria-valuemax={limit > 0 ? limit : 100}
-        aria-valuenow={limit > 0 ? Math.min(used, limit) : 0}
-        aria-valuetext={`${formatCount(used)} of ${formatCount(limit)} (${pct}%)`}
-      >
-        <div className={`meter__fill ${tone ? `meter__fill--${tone}` : ''}`} style={{ width: `${pct}%` }} />
-      </div>
-      {pct >= 85 && (
-        <span className="meter__note">
-          <AlertTriangle size={12} strokeWidth={1.75} aria-hidden="true" />
-          {pct >= 100
-            ? 'Daily cap reached — writes are paused until 00:00 UTC.'
-            : 'Approaching daily cap — governor may pause non-essential writes.'}
-        </span>
-      )}
-    </div>
+    <Meter
+      label={label}
+      ariaLabel={`${label} used today`}
+      value={used}
+      max={limit}
+      note={(_level, pct) =>
+        pct >= 100
+          ? 'Daily cap reached — writes are paused until 00:00 UTC.'
+          : 'Approaching daily cap — governor may pause non-essential writes.'
+      }
+    />
   );
 }

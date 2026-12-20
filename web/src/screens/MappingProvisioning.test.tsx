@@ -153,7 +153,7 @@ describe('MappingProvisioning', () => {
     await user.click(await screen.findByRole('button', { name: 'Download CSV' }));
     await user.click(screen.getByRole('checkbox', { name: /contains credentials/ }));
     await user.click(screen.getByRole('alertdialog').querySelector('button[type="submit"]')!);
-    expect(await screen.findByText(/No temporary passwords are pending/)).toBeInTheDocument();
+    expect(await screen.findByText(/No temporary passwords are pending/, { selector: '.toast__msg' })).toBeInTheDocument();
     expect(saveBlob).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByText(/credentials pending one-time download/)).not.toBeInTheDocument());
   });

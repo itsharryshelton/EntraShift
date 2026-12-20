@@ -4,6 +4,12 @@
  * post-save "reveal" anywhere in the product (§7.4) — masking here is only for
  * shoulder-surfing while typing a value that will be sent once and encrypted
  * server-side.
+ *
+ * Errors: `aria-invalid` is always explicit (false until there is an error, so
+ * Firefox/Safari don't announce an empty required field as invalid), and the
+ * message is linked with aria-describedby but is NOT a live region — after a
+ * failed submit, move focus to the first invalid field (useFocusFirstInvalid)
+ * and its error is read with it.
  */
 import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { AlertCircle, Eye, EyeOff } from 'lucide-react';
@@ -76,7 +82,7 @@ export function Input({
           type={inputType}
           className={classes}
           required={required}
-          aria-invalid={error ? true : undefined}
+          aria-invalid={Boolean(error)}
           aria-describedby={describedBy}
           autoComplete={secret ? 'off' : rest.autoComplete}
           spellCheck={secret ? false : rest.spellCheck}
@@ -102,7 +108,7 @@ export function Input({
         </span>
       )}
       {error && (
-        <span className="field__error" id={errorId} role="alert">
+        <span className="field__error" id={errorId}>
           <Icon icon={AlertCircle} size={14} />
           {error}
         </span>

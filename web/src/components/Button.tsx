@@ -1,17 +1,24 @@
 /**
- * Button (§7.1). Variants: primary | secondary | ghost | danger.
+ * Button (§7.1). Variants: primary | secondary | ghost | danger | danger-ghost.
  * Loading state keeps the label AND shows an inline spinner (never spinner-only).
- * Disabled = 50% opacity + not-allowed (handled in CSS).
+ *
+ * `loading` sets aria-disabled="true" (not the `disabled` attribute) and swallows
+ * clicks and form submission, so a focused button keeps focus while its action
+ * runs and a screen reader still finds it. An explicit `disabled` prop sets the
+ * real attribute as before. Disabled = 50% opacity + not-allowed (CSS).
+ *
+ * `danger-ghost`: a quiet destructive action (error-text label, error-subtle
+ * hover) for rows and secondary placements; `danger` is the filled confirm.
  */
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { forwardRef, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import { Icon } from './Icon';
 
-type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
-type Size = 'sm' | 'md' | 'lg';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-ghost';
+export type ButtonSize = 'sm' | 'md' | 'lg';
 
-function buttonClasses(variant: Variant, size: Size, block?: boolean, className?: string) {
+function buttonClasses(variant: ButtonVariant, size: ButtonSize, block?: boolean, className?: string) {
   return [
     'btn',
     `btn--${variant}`,
@@ -23,9 +30,10 @@ function buttonClasses(variant: Variant, size: Size, block?: boolean, className?
     .join(' ');
 }
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: Variant;
-  size?: Size;
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  /** Busy: aria-disabled + spinner; clicks/submits are ignored, focus is kept. */
   loading?: boolean;
   /** Label shown while loading (defaults to children). */
   loadingLabel?: ReactNode;
@@ -34,31 +42,46 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   block?: boolean;
 }
 
-export function Button({
-  variant = 'secondary',
-  size = 'md',
-  loading = false,
-  loadingLabel,
-  leftIcon,
-  rightIcon,
-  block,
-  disabled,
-  children,
-  className,
-  type = 'button',
-  ...rest
-}: ButtonProps) {
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  {
+    variant = 'secondary',
+    size = 'md',
+    loading = false,
+    loadingLabel,
+    leftIcon,
+    rightIcon,
+    block,
+    disabled,
+    children,
+    className,
+    type = 'button',
+    onClick,
+    ...rest
+  }: ButtonProps,
+  ref,
+) {
   const classes = buttonClasses(variant, size, block, className);
-
   const iconSize = size === 'lg' ? 20 : 16;
+
+  const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
+    if (loading) {
+      // Swallow the click; for type="submit" this also cancels implicit submission.
+      e.preventDefault();
+      return;
+    }
+    onClick?.(e);
+  };
 
   return (
     <button
+      {...rest}
+      ref={ref}
       type={type}
       className={classes}
-      disabled={disabled || loading}
+      disabled={disabled}
+      aria-disabled={loading && !disabled ? true : rest['aria-disabled']}
       aria-busy={loading || undefined}
-      {...rest}
+      onClick={handleClick}
     >
       {loading ? (
         <span className="btn__spinner" aria-hidden="true" />
@@ -69,11 +92,11 @@ export function Button({
       {!loading && rightIcon && <Icon icon={rightIcon} size={iconSize} />}
     </button>
   );
-}
+});
 
 interface ButtonLinkProps extends Omit<LinkProps, 'className'> {
-  variant?: Variant;
-  size?: Size;
+  variant?: ButtonVariant;
+  size?: ButtonSize;
   leftIcon?: LucideIcon;
   rightIcon?: LucideIcon;
   block?: boolean;

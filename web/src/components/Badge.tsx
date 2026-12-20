@@ -2,6 +2,10 @@
  * Badge (§6.3 pill, §9). Functional-state variants always pair color with an
  * icon + text (never color alone). Includes a JobStatus → badge mapper used by
  * the Monitor and Reports screens so status styling stays consistent.
+ *
+ * Icons are static glyphs: no spinner in a badge (a spinning icon next to
+ * "Running" on every row is noise, and reduced-motion users get nothing from
+ * it). Zero counts should render `neutral` — that is the caller's choice.
  */
 import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
@@ -10,7 +14,9 @@ import {
   XCircle,
   AlertTriangle,
   Clock,
-  Loader2,
+  Play,
+  Wrench,
+  GitCompareArrows,
   Pause,
   ShieldAlert,
   KeyRound,
@@ -20,10 +26,10 @@ import {
 import { Icon } from './Icon';
 import type { JobStatus } from '@shared/contracts';
 
-type Variant = 'neutral' | 'success' | 'warning' | 'error' | 'info' | 'indigo-solid';
+export type BadgeVariant = 'neutral' | 'success' | 'warning' | 'error' | 'info';
 
 interface BadgeProps {
-  variant?: Variant;
+  variant?: BadgeVariant;
   icon?: LucideIcon;
   children: ReactNode;
   className?: string;
@@ -31,7 +37,7 @@ interface BadgeProps {
 
 export function Badge({ variant = 'neutral', icon, children, className }: BadgeProps) {
   return (
-    <span className={`badge badge--${variant} ${className ?? ''}`}>
+    <span className={`badge badge--${variant} ${className ?? ''}`.trim()}>
       {icon && <Icon icon={icon} size={14} />}
       {children}
     </span>
@@ -39,16 +45,16 @@ export function Badge({ variant = 'neutral', icon, children, className }: BadgeP
 }
 
 /* Map every JobStatus (contracts.ts) to a label + variant + icon. */
-const STATUS_META: Record<
+export const STATUS_META: Record<
   JobStatus,
-  { label: string; variant: Variant; icon: LucideIcon }
+  { label: string; variant: BadgeVariant; icon: LucideIcon }
 > = {
   queued: { label: 'Queued', variant: 'neutral', icon: Clock },
-  provisioning: { label: 'Provisioning', variant: 'info', icon: Loader2 },
-  running: { label: 'Running', variant: 'info', icon: Loader2 },
+  provisioning: { label: 'Provisioning', variant: 'info', icon: Wrench },
+  running: { label: 'Running', variant: 'info', icon: Play },
   backing_off: { label: 'Backing off', variant: 'warning', icon: Gauge },
   delta_pending: { label: 'Delta pending', variant: 'neutral', icon: Clock },
-  delta_running: { label: 'Delta running', variant: 'info', icon: Loader2 },
+  delta_running: { label: 'Delta running', variant: 'info', icon: GitCompareArrows },
   completed: { label: 'Completed', variant: 'success', icon: CheckCircle2 },
   cancelled: { label: 'Cancelled', variant: 'neutral', icon: Ban },
   paused: { label: 'Paused (budget)', variant: 'warning', icon: Pause },

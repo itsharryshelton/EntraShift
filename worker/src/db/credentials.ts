@@ -37,25 +37,6 @@ export async function insert(
     .run();
 }
 
-/** All credentials still holding ciphertext and not yet downloaded (the one-time set). */
-export async function listPending(db: D1Database): Promise<PendingCredential[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT id, migration_user_id, target_upn, password_ciphertext, password_iv
-       FROM provisioned_credentials
-       WHERE downloaded_at IS NULL AND password_ciphertext IS NOT NULL
-       ORDER BY created_at`,
-    )
-    .all<CredRowRaw>();
-  return results.map((r) => ({
-    id: r.id,
-    migrationUserId: r.migration_user_id,
-    targetUpn: r.target_upn,
-    ciphertext: r.password_ciphertext!,
-    iv: r.password_iv!,
-  }));
-}
-
 /** Count of credentials awaiting the one-time download (drives the UI gate). */
 export async function countPending(db: D1Database): Promise<number> {
   const row = await db
@@ -67,22 +48,53 @@ export async function countPending(db: D1Database): Promise<number> {
 }
 
 /**
- * Mark downloaded and PURGE the ciphertext + IV in one write. Post-download it is unrecoverable.
+ * Atomically CLAIM every pending credential and PURGE its ciphertext, returning the ciphertext as
+ * it was at claim time. Both statements run in one D1 batch (a single transaction):
+ *   1. UPDATE … SET downloaded_at = now WHERE downloaded_at IS NULL … RETURNING ciphertext
+ *      (the ciphertext columns are untouched by this statement, so RETURNING yields them);
+ *   2. overwrite the ciphertext + IV of exactly those rows.
+ * Two concurrent downloads can therefore never both receive the passwords — the second sees
+ * nothing pending — and the plaintext-equivalent is gone from D1 before the response is built.
  *
- * NOTE: `password_ciphertext`/`password_iv` are declared NOT NULL in the schema (0001_init.sql),
- * so we OVERWRITE them with the empty string rather than setting NULL (a NULL would raise a
- * NOT NULL constraint violation and abort the purge). Overwriting still destroys the ciphertext;
- * `downloaded_at` is the authoritative "already delivered" gate used by listPending/countPending.
+ * NOTE: `password_ciphertext`/`password_iv` are declared NOT NULL in 0001_init.sql, so they are
+ * overwritten with '' rather than NULL. `downloaded_at` is the authoritative "already delivered"
+ * gate used by countPending/claimAndPurge.
  */
-export async function markDownloadedAndPurge(db: D1Database, ids: string[], downloadedAt: string): Promise<void> {
-  if (ids.length === 0) return;
-  const placeholders = ids.map(() => '?').join(',');
-  await db
+export async function claimAndPurge(db: D1Database, downloadedAt: string): Promise<PendingCredential[]> {
+  const [claimed] = await db.batch<CredRowRaw>([
+    db
+      .prepare(
+        `UPDATE provisioned_credentials SET downloaded_at = ?1
+         WHERE downloaded_at IS NULL AND password_ciphertext IS NOT NULL AND password_ciphertext <> ''
+         RETURNING id, migration_user_id, target_upn, password_ciphertext, password_iv, created_at, downloaded_at`,
+      )
+      .bind(downloadedAt),
+    db
+      .prepare(
+        `UPDATE provisioned_credentials SET password_ciphertext = '', password_iv = ''
+         WHERE downloaded_at = ?1 AND password_ciphertext <> ''`,
+      )
+      .bind(downloadedAt),
+  ]);
+  const rows = (claimed?.results ?? []).slice().sort((a, b) => a.created_at.localeCompare(b.created_at));
+  return rows.map((r) => ({
+    id: r.id,
+    migrationUserId: r.migration_user_id,
+    targetUpn: r.target_upn,
+    ciphertext: r.password_ciphertext!,
+    iv: r.password_iv!,
+  }));
+}
+
+/** Insert statement (for atomic batches with the mapping update + audit row). */
+export function insertStmt(
+  db: D1Database,
+  c: { id: string; migrationUserId: string; targetUpn: string; ciphertext: string; iv: string; createdAt: string },
+): D1PreparedStatement {
+  return db
     .prepare(
-      `UPDATE provisioned_credentials
-       SET downloaded_at = ?, password_ciphertext = '', password_iv = ''
-       WHERE id IN (${placeholders})`,
+      `INSERT INTO provisioned_credentials (id, migration_user_id, target_upn, password_ciphertext, password_iv, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
     )
-    .bind(downloadedAt, ...ids)
-    .run();
+    .bind(c.id, c.migrationUserId, c.targetUpn, c.ciphertext, c.iv, c.createdAt);
 }

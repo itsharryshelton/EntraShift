@@ -9,7 +9,9 @@ describe('POST /api/jobs', () => {
     const b = await seedUser(e, { migrateExchange: true, mappingStatus: 'provisioned' });
     const res = await ui(e, s, 'POST', '/api/jobs', { migrationUserIds: [a, b] });
     expect(res.status).toBe(201);
-    const jobs = await json<any[]>(res);
+    const body = await json<{ created: any[]; skipped: any[] }>(res);
+    expect(body.skipped).toEqual([]);
+    const jobs = body.created;
     expect(jobs).toHaveLength(3);
     expect(jobs.every((j) => j.status === 'queued')).toBe(true);
     expect(e.queue.sent).toHaveLength(3);
@@ -35,7 +37,7 @@ describe('POST /api/jobs', () => {
     const d1 = countD1(e);
     const res = await ui(e, s, 'POST', '/api/jobs', { migrationUserIds: ids });
     expect(res.status).toBe(201);
-    expect((await json<any[]>(res)).length).toBe(150);
+    expect((await json<{ created: any[] }>(res)).created.length).toBe(150);
     expect(d1.trips).toBeGreaterThan(3);
     expect(d1.trips).toBeLessThan(15); // was ~4 per job + billing writes (> 600 for 150 users)
     expect(batches).toBe(2);
@@ -60,6 +62,27 @@ describe('POST /api/jobs', () => {
     const row = await jobRow(e, jobId);
     expect(row.status).toBe('running');
     expect(row.progress_current).toBe(500);
+  });
+
+  it('returns the skipped users and workloads with their reasons next to the created jobs', async () => {
+    const e = testEnv();
+    const s = await login(e);
+    const ok = await seedUser(e, { migrateExchange: true });
+    const unmapped = await seedUser(e, { mappingStatus: 'unmapped' });
+    const both = await seedUser(e, { migrateExchange: true, migrateOneDrive: true });
+    await seedJob(e, { migrationUserId: both, workload: 'exchange', status: 'running' });
+    const res = await ui(e, s, 'POST', '/api/jobs', { migrationUserIds: [ok, unmapped, both, 'ghost'] });
+    expect(res.status).toBe(201);
+    const body = await json<{ created: any[]; skipped: any[] }>(res);
+    expect(body.created.map((j) => `${j.migrationUserId}:${j.workload}`).sort()).toEqual([`${both}:onedrive`, `${ok}:exchange`].sort());
+    expect(body.skipped).toEqual(
+      expect.arrayContaining([
+        { migrationUserId: unmapped, reason: expect.stringMatching(/mapping is 'unmapped'/) },
+        { migrationUserId: both, workload: 'exchange', reason: 'exchange job already in progress' },
+        { migrationUserId: 'ghost', reason: 'not found' },
+      ]),
+    );
+    expect(body.skipped).toHaveLength(3);
   });
 
   it('re-issues a finished job with a bumped dispatchSeq and a clean slate', async () => {

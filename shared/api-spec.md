@@ -57,7 +57,7 @@ No unauthenticated route exists except the sign-in redirect and OIDC callback.
 ### Jobs / migration control (Phase 4)
 | Method | Path | Notes |
 | :--- | :--- | :--- |
-| POST | `/api/jobs` | `{ migrationUserIds }`. Creates one job per user+selected-workload; enqueues one `JobDispatchMessage` each. |
+| POST | `/api/jobs` | `{ migrationUserIds }` (1–500 ids). Creates one job per user + selected workload (or re-issues a terminal job for a clean full pass) and enqueues one `JobDispatchMessage` each → **201 `CreateJobsResponse`** `{ created: Job[], skipped: [{ migrationUserId, workload?, reason }] }`. A user is skipped when not found, not `mapped`/`provisioned`, without a target UPN or a workload; a single workload is skipped (with `workload` set) when it already has an active job. 400 `validation` when nothing could be created (`detail` lists the reasons). |
 | GET | `/api/jobs` | List jobs (Migration Monitor). |
 | GET | `/api/jobs/:id` | Job detail. |
 | POST | `/api/jobs/:id/cancel` | Cancel (modal-confirmed). |

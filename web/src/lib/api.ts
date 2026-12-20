@@ -32,6 +32,7 @@ import type {
   EngineConfig,
   TenantRole,
   TenantConnectionTest,
+  CreateJobsResponse,
   ApiErrorCode as SharedApiErrorCode,
 } from '@shared/contracts';
 import { saveBlob, filenameFromDisposition } from './download';
@@ -537,8 +538,9 @@ export const provisioning = {
 
 /* ---- Jobs / monitor ---- */
 export const jobs = {
+  /** POST /api/jobs → the created jobs plus the users/workloads skipped, with reasons. */
   create: (migrationUserIds: string[]) =>
-    request<Job[]>('/api/jobs', { method: 'POST', body: { migrationUserIds } }),
+    request<CreateJobsResponse>('/api/jobs', { method: 'POST', body: { migrationUserIds } }),
   list: (signal?: AbortSignal) => request<Job[]>('/api/jobs', { signal }),
   get: (id: string, signal?: AbortSignal) =>
     request<Job>(`/api/jobs/${encodeURIComponent(id)}`, { signal }),

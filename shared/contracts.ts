@@ -127,6 +127,22 @@ export interface Job {
   completedAt: string | null;
 }
 
+/** A user (or one of its workloads) that POST /api/jobs did not start, and why. */
+export interface JobSkip {
+  migrationUserId: string;
+  /** Set when only one workload was skipped (e.g. it already has an active job). */
+  workload?: Workload;
+  reason: string;
+}
+
+/** POST /api/jobs → 201. */
+export interface CreateJobsResponse {
+  /** The jobs created (or re-issued) and dispatched by this call. */
+  created: Job[];
+  /** Users / workloads that were not started, with the reason. */
+  skipped: JobSkip[];
+}
+
 export interface JobItem {
   id: string;
   jobId: string;

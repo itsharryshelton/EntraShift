@@ -90,12 +90,25 @@ describe('MappingProvisioning', () => {
 
   it('confirms before starting and only queues users without jobs', async () => {
     const user = userEvent.setup();
-    vi.mocked(jobs.create).mockResolvedValue([{ id: 'new' } as Job]);
+    vi.mocked(jobs.create).mockResolvedValue({ created: [{ id: 'new' } as Job], skipped: [] });
     renderScreen(<MappingProvisioning />);
     await user.click(await screen.findByRole('button', { name: 'Start migration (1)' }));
     expect(jobs.create).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Queue 1 job' }));
     await waitFor(() => expect(jobs.create).toHaveBeenCalledWith(['mapped']));
+  });
+
+  it('shows the users the control plane skipped, with their reasons', async () => {
+    const user = userEvent.setup();
+    vi.mocked(jobs.create).mockResolvedValue({
+      created: [],
+      skipped: [{ migrationUserId: 'mapped', workload: 'exchange', reason: 'exchange job already in progress' }],
+    });
+    renderScreen(<MappingProvisioning />);
+    await user.click(await screen.findByRole('button', { name: 'Start migration (1)' }));
+    await user.click(screen.getByRole('button', { name: 'Queue 1 job' }));
+    const banner = (await screen.findByText('Some users were not started')).closest('[role="alert"], [role="status"], .banner')!;
+    expect(banner).toHaveTextContent('mapped@src.test (exchange) — exchange job already in progress');
   });
 
   it('downloads temp credentials only after acknowledgement, as a Blob', async () => {

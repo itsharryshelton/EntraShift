@@ -22,14 +22,25 @@ function map(r: AuditRowRaw): AuditEntry {
   };
 }
 
-export async function insert(db: D1Database, entry: AuditEntry): Promise<void> {
-  await db
+/** Bound audit INSERT, so callers can fold audit rows into the same atomic D1 batch as the change. */
+export function insertStmt(db: D1Database, entry: AuditEntry): D1PreparedStatement {
+  return db
     .prepare(
       `INSERT INTO audit_log (id, actor_upn, action, target, detail, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
     )
-    .bind(entry.id, entry.actorUpn, entry.action, entry.target, entry.detail, entry.createdAt)
-    .run();
+    .bind(
+      entry.id,
+      entry.actorUpn.slice(0, 320),
+      entry.action,
+      entry.target === null ? null : entry.target.slice(0, 512),
+      entry.detail === null ? null : entry.detail.slice(0, 2000),
+      entry.createdAt,
+    );
+}
+
+export async function insert(db: D1Database, entry: AuditEntry): Promise<void> {
+  await insertStmt(db, entry).run();
 }
 
 export interface AuditQuery {
@@ -37,13 +48,19 @@ export interface AuditQuery {
   action?: string;
   from?: string; // ISO
   to?: string; // ISO
-  cursor?: string; // created_at of the last row from the previous page
+  /**
+   * Opaque keyset cursor `<created_at>|<id>` of the last row of the previous page. A bare
+   * `<created_at>` (the old format) is still accepted.
+   */
+  cursor?: string;
   limit?: number;
 }
 
 /** Filterable, keyset-paginated query (newest first). Returns rows + next cursor. */
+export const AUDIT_PAGE_MAX = 5000;
+
 export async function query(db: D1Database, q: AuditQuery): Promise<{ entries: AuditEntry[]; nextCursor: string | null }> {
-  const limit = Math.min(Math.max(q.limit ?? 100, 1), 500);
+  const limit = Math.min(Math.max(q.limit ?? 100, 1), AUDIT_PAGE_MAX);
   const where: string[] = [];
   const binds: unknown[] = [];
   if (q.actor) {
@@ -63,11 +80,20 @@ export async function query(db: D1Database, q: AuditQuery): Promise<{ entries: A
     binds.push(q.to);
   }
   if (q.cursor) {
-    where.push('created_at < ?');
-    binds.push(q.cursor);
+    // Keyset on (created_at, id): rows sharing a timestamp across a page boundary are neither
+    // skipped nor repeated (created_at alone dropped them).
+    const sep = q.cursor.lastIndexOf('|');
+    if (sep > 0) {
+      where.push('(created_at < ? OR (created_at = ? AND id < ?))');
+      const ts = q.cursor.slice(0, sep);
+      binds.push(ts, ts, q.cursor.slice(sep + 1));
+    } else {
+      where.push('created_at < ?');
+      binds.push(q.cursor);
+    }
   }
   const sql = `SELECT * FROM audit_log ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-               ORDER BY created_at DESC LIMIT ?`;
+               ORDER BY created_at DESC, id DESC LIMIT ?`;
   binds.push(limit + 1);
   const { results } = await db
     .prepare(sql)
@@ -76,7 +102,8 @@ export async function query(db: D1Database, q: AuditQuery): Promise<{ entries: A
 
   const hasMore = results.length > limit;
   const page = results.slice(0, limit).map(map);
-  const nextCursor = hasMore ? (page[page.length - 1]?.createdAt ?? null) : null;
+  const last = page[page.length - 1];
+  const nextCursor = hasMore && last ? `${last.createdAt}|${last.id}` : null;
   return { entries: page, nextCursor };
 }
 

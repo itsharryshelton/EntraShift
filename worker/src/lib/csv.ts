@@ -61,10 +61,21 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-/** Serialise a header + rows into CSV text (quotes cells that need it). CRLF line endings. */
+/** Leading characters a spreadsheet treats as the start of a formula (CSV/formula injection). */
+const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
+
+/**
+ * Serialise a header + rows into CSV text (quotes cells that need it). CRLF line endings.
+ *
+ * STRING cells that start with a formula trigger (`= + - @`, tab, CR) are neutralised with a
+ * leading apostrophe so a hostile value (e.g. a source address `=HYPERLINK(...)@x.com` or a Graph
+ * display name) cannot execute as a formula when an engineer opens an export in Excel. Numbers
+ * are written as-is.
+ */
 export function serializeCsv(headers: string[], rows: Array<Array<string | number | boolean | null | undefined>>): string {
   const esc = (v: string | number | boolean | null | undefined): string => {
-    const s = v === null || v === undefined ? '' : String(v);
+    let s = v === null || v === undefined ? '' : String(v);
+    if (typeof v === 'string' && FORMULA_TRIGGER.test(s)) s = `'${s}`;
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lines = [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))];

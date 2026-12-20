@@ -1,0 +1,149 @@
+/*
+ * Dashboard. The screen is a size container: the throughput card lays its
+ * headline beside the chart when there is room and stacks them otherwise.
+ */
+.dashboard {
+  container: dashboard / inline-size;
+}
+
+/* "Migrating Contoso → Fabrikam": the tenant-pair arrow is data in motion (cyan). */
+.dash-pair {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.dash-pair strong {
+  color: var(--color-text-primary);
+  font-weight: var(--fw-medium);
+}
+.dash-pair__arrow {
+  color: var(--color-accent-line);
+  flex: none;
+}
+
+/* ---- Throughput (full width) ---- */
+.dash-throughput__body {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) 3fr;
+  gap: var(--space-6);
+  align-items: center;
+}
+.dash-throughput__summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.dash-throughput__headline {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  line-height: 1.25;
+  color: var(--color-text-primary);
+}
+.dash-throughput__chart {
+  min-inline-size: 0;
+}
+.dash-throughput__empty {
+  font-size: var(--fs-sm);
+  color: var(--color-text-secondary);
+}
+.dash-throughput__skeleton {
+  block-size: 88px;
+}
+@container dashboard (width < 720px) {
+  .dash-throughput__body {
+    grid-template-columns: 1fr;
+    gap: var(--space-3);
+  }
+}
+
+/* Throttled / paused note on the Active migrations tile: informative, not alarming. */
+.dash-slow-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  font-size: var(--fs-xs);
+  color: var(--color-warning-text);
+  text-decoration: none;
+}
+.dash-slow-note:hover {
+  text-decoration: underline;
+}
+
+/* ---- Recent errors ---- */
+.dash-errors {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dash-errors__row {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-6);
+  min-block-size: 44px;
+  border-bottom: 1px solid var(--color-border);
+}
+.dash-errors__user {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--color-primary-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dash-errors__class {
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+}
+.dash-errors__time {
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+.dash-errors__more {
+  padding: var(--space-3) var(--space-6);
+  font-size: var(--fs-sm);
+}
+.dash-errors__more a {
+  color: var(--color-primary-text);
+}
+@container dashboard (width < 640px) {
+  .dash-errors__row {
+    grid-template-columns: max-content minmax(0, 1fr) auto;
+  }
+  .dash-errors__class,
+  .dash-errors__time {
+    display: none;
+  }
+}
+
+/* ---- No failures: one compact line ---- */
+.dash-nofail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-6);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+}
+.dash-nofail__icon {
+  color: var(--color-success-text);
+  flex: none;
+}
+.dash-nofail__title {
+  font-size: var(--fs-base);
+  font-weight: var(--fw-bold);
+  margin: 0;
+}
+.dash-nofail__text {
+  font-size: var(--fs-sm);
+  color: var(--color-text-secondary);
+}
+.dash-nofail__action {
+  margin-inline-start: auto;
+}

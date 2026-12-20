@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decryptSecret, encryptSecret, generateTempPassword } from '../src/lib/crypto';
+import { decryptSecret, encryptSecret, generateTempPassword, isLegacyCiphertext, tenantSecretAad } from '../src/lib/crypto';
 
 /** Generate a fresh base64 32-byte AES-256 key for a test. */
 function makeKey(): string {
@@ -40,13 +40,35 @@ describe('envelope encryption (AES-256-GCM)', () => {
     const key = makeKey();
     const env = await encryptSecret(key, 'integrity-protected');
     // Flip one byte of the ciphertext.
-    const raw = atob(env.ciphertext);
+    expect(env.ciphertext.startsWith('v2:')).toBe(true);
+    const raw = atob(env.ciphertext.slice(3));
     const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     bytes[0] = (bytes[0] ?? 0) ^ 0xff;
     let bin = '';
     for (const b of bytes) bin += String.fromCharCode(b);
-    await expect(decryptSecret(key, { ciphertext: btoa(bin), iv: env.iv })).rejects.toThrow();
+    await expect(decryptSecret(key, { ciphertext: 'v2:' + btoa(bin), iv: env.iv })).rejects.toThrow();
+  });
+
+  it('binds ciphertext to its AAD context (cannot be moved between rows)', async () => {
+    const key = makeKey();
+    const src = tenantSecretAad({ role: 'source', tenantId: 'T1', clientId: 'C1' });
+    const dst = tenantSecretAad({ role: 'destination', tenantId: 'T1', clientId: 'C1' });
+    const env = await encryptSecret(key, 'source-secret', src);
+    expect(await decryptSecret(key, env, src)).toBe('source-secret');
+    await expect(decryptSecret(key, env, dst)).rejects.toThrow();
+    await expect(decryptSecret(key, env)).rejects.toThrow();
+  });
+
+  it('still decrypts legacy (pre-AAD, unprefixed) ciphertext', async () => {
+    const keyB64 = makeKey();
+    const raw = Uint8Array.from(atob(keyB64), (ch) => ch.charCodeAt(0));
+    const k = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode('old')));
+    const legacy = { ciphertext: btoa(String.fromCharCode(...ct)), iv: btoa(String.fromCharCode(...iv)) };
+    expect(isLegacyCiphertext(legacy)).toBe(true);
+    expect(await decryptSecret(keyB64, legacy, 'ignored-for-legacy')).toBe('old');
   });
 
   it('rejects a non-32-byte master key', async () => {

@@ -88,7 +88,7 @@
   color: var(--color-sidebar-fg);
   font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
-  white-space: nowrap;
+  line-height: var(--lh-tight);
   transition:
     background-color var(--motion-fast) var(--ease),
     color var(--motion-fast) var(--ease);
@@ -104,11 +104,11 @@
   color: var(--color-sidebar-active-fg);
   box-shadow: inset 3px 0 0 var(--color-sidebar-accent);
 }
+/* Long labels wrap to a second line rather than truncate (200px sidebar). */
 .nav-item__label {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-wrap: balance;
 }
 /* Workflow step number (Migrate group). Decorative: the <ol> carries order. */
 .nav-item__step {

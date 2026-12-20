@@ -643,8 +643,10 @@
   background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
   color: var(--color-text-primary);
 }
-.data-grid__expand-btn svg {
-  transition: transform var(--motion-fast) var(--ease);
+@media (prefers-reduced-motion: no-preference) {
+  .data-grid__expand-btn svg {
+    transition: transform var(--motion-fast) var(--ease);
+  }
 }
 .data-grid__expand-btn[aria-expanded='true'] svg {
   transform: rotate(90deg);

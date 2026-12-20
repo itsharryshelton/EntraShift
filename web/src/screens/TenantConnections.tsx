@@ -72,9 +72,11 @@ export function TenantConnections() {
         toast.success(`${ROLE_TITLE[t.role]} connection verified.`, 'Connection test passed');
       } else {
         toast.error(
-          result.missingConsents.length
+          result.tokenAcquired
             ? `${result.missingConsents.length} required consent(s) missing.`
-            : 'Token acquisition failed. Check tenant/client IDs and secret.',
+            : result.errorCode === 'token_invalid_client'
+              ? 'Entra ID rejected the client secret. Rotate the secret, then test again.'
+              : 'Entra ID could not issue a token right now. Try the test again shortly.',
           'Connection test found issues',
         );
       }
@@ -209,7 +211,7 @@ export function TenantConnections() {
               }
             >
               {result ? (
-                <ConsentChecklist result={result} />
+                <ConsentChecklist result={result} onRotate={t ? () => setRotateTenant(t) : undefined} />
               ) : (
                 <div className="row gap-2 muted text-sm">
                   <Icon icon={ShieldQuestion} size={16} />
@@ -266,15 +268,47 @@ export function TenantConnections() {
   );
 }
 
-function ConsentChecklist({ result }: { result: TenantTestResult }) {
+export function ConsentChecklist({
+  result,
+  onRotate,
+}: {
+  result: TenantTestResult;
+  onRotate?: () => void;
+}) {
+  const invalidClient = result.errorCode === 'token_invalid_client';
   return (
     <div className="stack gap-3">
-      {!result.tokenAcquired && (
-        <Banner tone="error" title="Token acquisition failed">
-          {result.message ??
-            'The Worker could not acquire an app-only token. Verify the tenant ID, client ID, and client secret.'}
-        </Banner>
-      )}
+      {!result.tokenAcquired &&
+        (invalidClient ? (
+          <Banner
+            tone="error"
+            title="Client secret rejected — rotate it"
+            action={
+              onRotate && (
+                <Button variant="secondary" size="sm" leftIcon={KeyRound} onClick={onRotate}>
+                  Rotate secret
+                </Button>
+              )
+            }
+          >
+            Entra ID refused the stored credentials: the client secret is wrong or has expired,
+            or the app registration no longer exists in this tenant. Create a new client secret
+            on the App Registration, rotate it here, then run the test again. Migration jobs for
+            this tenant fail with <span className="mono text-xs">auth_expired</span> until then.
+            {result.message && (
+              <span className="mono text-xs" style={{ display: 'block', marginTop: 'var(--space-2)' }}>
+                {result.message}
+              </span>
+            )}
+          </Banner>
+        ) : (
+          <Banner tone="error" title="Token acquisition failed">
+            {result.message ??
+              'The Worker could not acquire an app-only token. Verify the tenant ID, client ID, and client secret.'}
+            {result.errorCode === 'token_error' &&
+              ' This looks temporary (Entra ID unavailable or throttling) — test again shortly.'}
+          </Banner>
+        ))}
       <ul className="scope-list">
         {result.scopes.map((s) => (
           <li key={s.scope}>

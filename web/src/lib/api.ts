@@ -31,6 +31,8 @@ import type {
   PerUserReport,
   EngineConfig,
   TenantRole,
+  TenantConnectionTest,
+  ApiErrorCode as SharedApiErrorCode,
 } from '@shared/contracts';
 import { saveBlob, filenameFromDisposition } from './download';
 
@@ -39,21 +41,11 @@ import { saveBlob, filenameFromDisposition } from './download';
  * ------------------------------------------------------------------ */
 
 export type ApiErrorCode =
-  | 'unauthorized'
-  | 'forbidden'
-  | 'csrf'
-  | 'rate_limited'
-  | 'budget_exhausted'
-  | 'not_found'
-  | 'validation'
-  | 'conflict'
-  | 'graph_error'
-  | 'token_error'
-  | 'internal'
+  | SharedApiErrorCode
   | 'network' // client-synthesized: request never reached the Worker
   | 'unknown';
 
-const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
+const KNOWN_CODES: ReadonlySet<string> = new Set<SharedApiErrorCode>([
   'unauthorized',
   'forbidden',
   'csrf',
@@ -64,6 +56,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   'conflict',
   'graph_error',
   'token_error',
+  'token_invalid_client',
   'internal',
 ]);
 
@@ -162,6 +155,8 @@ export function describeError(e: unknown, fallback = 'Something went wrong.'): s
       return 'The request could not be verified. Reload the page and try again.';
     case 'network':
       return 'Could not reach the control plane. Check your connection and try again.';
+    case 'token_invalid_client':
+      return 'Entra ID rejected the tenant app credentials (wrong or expired client secret). Rotate the secret in Tenant Connections.';
     default:
       return e.message || fallback;
   }
@@ -411,12 +406,8 @@ export interface ScopeCheck {
   granted: boolean;
   purpose?: string;
 }
-export interface TenantTestResult {
-  tokenAcquired: boolean;
-  scopes: ScopeCheck[];
-  missingConsents: string[];
-  message?: string;
-}
+/** POST /api/tenants/:id/test result (shared contract; `purpose` is UI-only decoration). */
+export type TenantTestResult = Omit<TenantConnectionTest, 'scopes'> & { scopes: ScopeCheck[] };
 
 export const tenants = {
   list: (signal?: AbortSignal) => request<TenantSummary[]>('/api/tenants', { signal }),

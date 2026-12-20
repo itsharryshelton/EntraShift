@@ -341,6 +341,37 @@ describe('/api/tenants', () => {
     expect(await auditActions(e)).toContain('tenant_test');
   });
 
+  it('connection test tells the engineer to rotate a rejected secret', async () => {
+    const e = testEnv();
+    const s = await login(e);
+    await connect(e, 'source');
+    const fm = mockFetch();
+    fm.on(`https://login.microsoftonline.com/${SRC_TID}/oauth2/v2.0/token`, () =>
+      jsonResponse({ error: 'invalid_client', error_description: 'AADSTS7000222: The provided client secret keys are expired.' }, 401),
+    );
+    const id = (await e.DB.prepare("SELECT id FROM tenants WHERE role='source'").first<{ id: string }>())!.id;
+    const res = await ui(e, s, 'POST', `/api/tenants/${id}/test`);
+    expect(res.status).toBe(200);
+    const r = await json(res);
+    expect(r.tokenAcquired).toBe(false);
+    expect(r.errorCode).toBe('token_invalid_client');
+    expect(r.message).toMatch(/AADSTS7000222/);
+    const row = await e.DB.prepare("SELECT detail FROM audit_log WHERE action = 'tenant_test'").first<{ detail: string }>();
+    expect(row!.detail).toMatch(/rotate the client secret/);
+  });
+
+  it('connection test reports a transient Entra failure as token_error', async () => {
+    const e = testEnv();
+    const s = await login(e);
+    await connect(e, 'source');
+    const fm = mockFetch();
+    fm.on(`https://login.microsoftonline.com/${SRC_TID}/oauth2/v2.0/token`, () => new Response('upstream down', { status: 503 }));
+    const id = (await e.DB.prepare("SELECT id FROM tenants WHERE role='source'").first<{ id: string }>())!.id;
+    const r = await json(await ui(e, s, 'POST', `/api/tenants/${id}/test`));
+    expect(r.tokenAcquired).toBe(false);
+    expect(r.errorCode).toBe('token_error');
+  });
+
   it('rotation re-encrypts (no reveal) and disconnect removes the row; both audited', async () => {
     const e = testEnv();
     const s = await login(e);

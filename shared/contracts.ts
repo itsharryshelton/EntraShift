@@ -220,6 +220,23 @@ export interface EngineConfig {
  * UI-facing summaries
  * ------------------------------------------------------------------ */
 
+/** POST /api/tenants/:id/test — app-only token probe + per-scope admin-consent check. */
+export interface TenantConnectionTest {
+  tokenAcquired: boolean;
+  tenantId: string;
+  scopes: Array<{ scope: string; granted: boolean }>;
+  missingConsents: string[];
+  /**
+   * Why the token could not be acquired (absent when `tokenAcquired`):
+   *  - `token_invalid_client`: Entra rejected the stored credentials (wrong/expired client secret,
+   *    unknown app or tenant). Retrying will not help — rotate the secret.
+   *  - `token_error`: transient (Entra unreachable, 5xx, throttled). Try again later.
+   */
+  errorCode?: 'token_invalid_client' | 'token_error';
+  /** Human-readable reason (Entra's AADSTS line, never the secret). */
+  message?: string;
+}
+
 export interface FreeTierBudget {
   day: string; // YYYY-MM-DD (UTC)
   workers: { used: number; limit: number };
@@ -243,6 +260,36 @@ export interface PerUserReport {
     durationSec: number | null;
     deltaPasses: number;
   }>;
+}
+
+/* ------------------------------------------------------------------ *
+ * Error envelope
+ * ------------------------------------------------------------------ */
+
+/**
+ * `error.code` values in the standard error envelope (api-spec.md). HTTP status per code:
+ * unauthorized 401 · forbidden 403 · csrf 403 · rate_limited 429 · budget_exhausted 429 ·
+ * not_found 404 · validation 400 · conflict 409 · graph_error 502 · token_error 502 ·
+ * token_invalid_client 424 · internal 500.
+ */
+export type ApiErrorCode =
+  | 'unauthorized'
+  | 'forbidden'
+  | 'csrf'
+  | 'rate_limited'
+  | 'budget_exhausted'
+  | 'not_found'
+  | 'validation'
+  | 'conflict'
+  | 'graph_error'
+  /** Transient Graph-token failure (Entra unreachable / 5xx / throttled): retry later. */
+  | 'token_error'
+  /** Entra rejected the tenant app credentials (bad/expired secret, unknown app/tenant): rotate the secret. */
+  | 'token_invalid_client'
+  | 'internal';
+
+export interface ErrorEnvelope {
+  error: { code: ApiErrorCode; message: string; detail?: string };
 }
 
 /* ------------------------------------------------------------------ *

@@ -253,6 +253,48 @@ describe('POST /api/vm/token', () => {
     expect(res.status).toBe(502);
     expect((await json(res)).error.code).toBe('token_error');
   });
+
+  it('bad or expired client credentials are token_invalid_client (424), not a retryable token_error', async () => {
+    const cases = [
+      { status: 401, body: { error: 'invalid_client', error_description: 'AADSTS7000215: Invalid client secret provided.' } },
+      { status: 401, body: { error: 'invalid_client', error_description: 'AADSTS7000222: The provided client secret keys are expired.' } },
+      { status: 400, body: { error: 'unauthorized_client', error_description: 'AADSTS700016: Application not found in the directory.' } },
+      { status: 400, body: { error: 'invalid_request', error_description: 'AADSTS90002: Tenant not found.' } },
+    ];
+    const e = testEnv();
+    const fm = mockFetch();
+    const kit = await accessKit(fm);
+    for (const c of cases) {
+      await seedTenant(e, 'source', `secret-${c.status}`);
+      fm.on(TOKEN_URL, () => jsonResponse(c.body, c.status));
+      const res = await vm(e, kit, 'POST', '/api/vm/token', { tenantRole: 'source' });
+      expect(res.status).toBe(424);
+      const body = await json(res);
+      expect(body.error.code).toBe('token_invalid_client');
+      expect(body.error.detail).toMatch(/AADSTS/);
+      expect(body.error.detail).toMatch(/Rotate the client secret/);
+      expect(JSON.stringify(body)).not.toContain(`secret-${c.status}`);
+      await e.DB.prepare('DELETE FROM tenants').run();
+    }
+  });
+
+  it('Entra throttling or 5xx stays a transient token_error', async () => {
+    const e = testEnv();
+    const fm = mockFetch();
+    const kit = await accessKit(fm);
+    for (const [status, body] of [
+      [429, { error: 'temporarily_unavailable', error_description: 'AADSTS50196: loop detected' }],
+      [503, { error: 'temporarily_unavailable', error_description: 'AADSTS90033: transient error' }],
+      [500, { error: 'invalid_client', error_description: 'AADSTS7000215: odd 5xx' }],
+    ] as const) {
+      await seedTenant(e, 'source');
+      fm.on(TOKEN_URL, () => jsonResponse(body, status));
+      const res = await vm(e, kit, 'POST', '/api/vm/token', { tenantRole: 'source' });
+      expect(res.status).toBe(502);
+      expect((await json(res)).error.code).toBe('token_error');
+      await e.DB.prepare('DELETE FROM tenants').run();
+    }
+  });
 });
 
 describe('VM job writes', () => {

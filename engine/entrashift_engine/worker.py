@@ -51,6 +51,7 @@ from .checkpoint import CheckpointStore, ensure_run_id, resume_job
 from .config import Settings, get_settings
 from .contracts import (
     TERMINAL_STATUSES,
+    ApiErrorCode,
     EngineConfig,
     JobDispatchMessage,
     JobStatus,
@@ -176,17 +177,34 @@ class EngineWorker:
         log.info("engine_stopped")
 
     async def _token_provider(self, role: TenantRole) -> VmTokenResponse:
-        """Fetch a Graph token via the Worker. A token the Worker cannot mint
-        (secret expired / tenant disconnected) is an ``auth_expired`` job, not
-        a generic engine failure."""
+        """Fetch a Graph token via the Worker.
+
+        * ``token_invalid_client``: Entra rejected the tenant's stored app
+          credentials (wrong / expired client secret, unknown app or tenant).
+          Retrying cannot help, so the job fails as ``auth_expired`` with a
+          reason that tells the engineer to rotate the secret.
+        * 404: the tenant is not connected (disconnected mid-migration) —
+          also ``auth_expired``.
+        * ``token_error`` (and any other 5xx / network failure): Entra was
+          unavailable or throttling. The ``ControlPlaneError`` propagates, so
+          the job backs off and is re-queued (``transient`` outcome).
+        """
         try:
             return await self._control.get_token(role)
         except ControlPlaneError as exc:
-            if exc.code == "token_error" or exc.not_found:
+            if exc.code == ApiErrorCode.TOKEN_INVALID_CLIENT:
                 raise AuthExpired(
-                    f"could not obtain a {role.value} Graph token: {exc.message}",
+                    f"Entra ID rejected the {role.value} tenant's app credentials "
+                    f"(wrong or expired client secret). Rotate the client secret in "
+                    f"Tenant Connections, then retry the job. {exc.message}",
                     status_code=exc.status_code,
-                    graph_code="TokenAcquisitionFailed",
+                    graph_code="TenantCredentialsRejected",
+                ) from exc
+            if exc.not_found:
+                raise AuthExpired(
+                    f"the {role.value} tenant is not connected: {exc.message}",
+                    status_code=exc.status_code,
+                    graph_code="TenantNotConnected",
                 ) from exc
             raise
 

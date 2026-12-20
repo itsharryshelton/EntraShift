@@ -143,7 +143,8 @@ class FakeControlPlaneAPI:
             return httpx.Response(200, json=self.config)
         if path == "/api/vm/token":
             if self.token_error:
-                return httpx.Response(502, json={"error": self.token_error})
+                status = 424 if self.token_error.get("code") == "token_invalid_client" else 502
+                return httpx.Response(status, json={"error": self.token_error})
             role = body["tenantRole"]
             return httpx.Response(
                 200,

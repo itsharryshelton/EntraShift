@@ -33,7 +33,7 @@ No unauthenticated route exists except the sign-in redirect and OIDC callback.
 | :--- | :--- | :--- |
 | GET | `/api/tenants` | List tenants (metadata only — **never** secret plaintext). |
 | POST | `/api/tenants` | `{ role, tenantId, clientId, clientSecret }`. Secret is AES-256-GCM encrypted in the Worker; only ciphertext + IV stored in D1. |
-| POST | `/api/tenants/:id/test` | Acquires an app-only token and probes required scopes; returns per-scope pass/fail + missing consents. |
+| POST | `/api/tenants/:id/test` | Acquires a fresh app-only token and probes required scopes → `TenantConnectionTest` (per-scope pass/fail + missing consents). When no token could be acquired, `errorCode` says why: `token_invalid_client` = Entra rejected the stored credentials (rotate the secret), `token_error` = transient. Always 200 for a completed probe. |
 | POST | `/api/tenants/:id/secret` | Rotate secret (re-entry required; no reveal). |
 | DELETE | `/api/tenants/:id` | Disconnect (typed-confirmation gated in UI). |
 
@@ -117,5 +117,19 @@ before any Cloudflare cap is hit.
 { "error": { "code": "string_code", "message": "human readable", "detail": "optional" } }
 ```
 
-Common `code`s: `unauthorized`, `forbidden`, `csrf`, `rate_limited`, `budget_exhausted`,
-`not_found`, `validation`, `graph_error`, `token_error`.
+`code` is one of `ApiErrorCode` (contracts.ts):
+
+| `code` | HTTP | Meaning |
+| :--- | :--- | :--- |
+| `unauthorized` | 401 | No / expired session (UI) or Access assertion (VM). |
+| `forbidden` | 403 | Signed in but not in the allowed group, or a non-service Access token on `/api/vm/*`. |
+| `csrf` | 403 | Missing/invalid `X-CSRF-Token`, or a cross-site request on a state-changing route. |
+| `rate_limited` | 429 | Per-session / per-IP limiter or the progress floor. Carries `Retry-After`. |
+| `budget_exhausted` | 429 | A daily free-tier cap is reached; state-changing requests are refused until 00:00 UTC. |
+| `not_found` | 404 | Unknown route or record. |
+| `validation` | 400 | Bad body / query (including request-size caps). |
+| `conflict` | 409 | Illegal state transition (see "Job state rules"). |
+| `graph_error` | 502 | A Worker-side Graph call failed. |
+| `token_error` | 502 | **Transient** Graph-token failure: Entra unreachable, 5xx or throttled. Retry later. |
+| `token_invalid_client` | 424 | Entra **rejected the tenant app credentials** (`invalid_client` / `unauthorized_client`, AADSTS7000215 bad secret, AADSTS7000222 expired secret, AADSTS700016 unknown app, AADSTS90002 unknown tenant). Retrying cannot help: rotate the client secret. The engine fails the job as `auth_expired` without retrying. |
+| `internal` | 500 | Unexpected Worker error (details are only logged server-side). |

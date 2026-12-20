@@ -4,8 +4,15 @@ have drifted and will not interoperate."""
 
 from __future__ import annotations
 
+import re
+from enum import StrEnum
+from pathlib import Path
+
+import pytest
+
 from entrashift_engine.contracts import (
     TERMINAL_STATUSES,
+    ApiErrorCode,
     CheckpointUpdate,
     EngineConfig,
     ItemLogBatch,
@@ -13,6 +20,7 @@ from entrashift_engine.contracts import (
     Job,
     JobDispatchMessage,
     JobStatus,
+    MappingStatus,
     ProgressUpdate,
     StatusUpdate,
     TenantRole,
@@ -168,3 +176,35 @@ def test_job_parses_full_record_with_extra_fields_ignored() -> None:
 def test_item_status_enum_values() -> None:
     assert ItemStatus.SKIPPED.value == "skipped"
     assert ItemStatus.FAILED.value == "failed"
+
+
+# --------------------------------------------------------------------------- #
+# Drift guard: the string-literal unions in shared/contracts.ts
+# --------------------------------------------------------------------------- #
+
+_CONTRACTS_TS = Path(__file__).resolve().parents[2] / "shared" / "contracts.ts"
+
+
+def _ts_union(name: str) -> set[str]:
+    """The string literals of ``export type <name> = 'a' | 'b' ...;`` (comments ignored)."""
+    text = _CONTRACTS_TS.read_text(encoding="utf-8")
+    m = re.search(rf"export type {name} =(.*?);", text, re.S)
+    assert m, f"{name} not found in contracts.ts"
+    body = re.sub(r"/\*.*?\*/|//[^\n]*", "", m.group(1), flags=re.S)
+    return set(re.findall(r"'([a-z_]+)'", body))
+
+
+@pytest.mark.skipif(not _CONTRACTS_TS.exists(), reason="shared/ not present")
+@pytest.mark.parametrize(
+    ("ts_name", "py_enum"),
+    [
+        ("TenantRole", TenantRole),
+        ("Workload", Workload),
+        ("JobStatus", JobStatus),
+        ("ItemStatus", ItemStatus),
+        ("MappingStatus", MappingStatus),
+        ("ApiErrorCode", ApiErrorCode),
+    ],
+)
+def test_enums_match_contracts_ts(ts_name: str, py_enum: type[StrEnum]) -> None:
+    assert _ts_union(ts_name) == {m.value for m in py_enum}

@@ -192,15 +192,37 @@ async def test_permission_revoked_is_terminal_with_distinct_status(tmp_path: Any
     assert w.queue.acks == ["lease-1"]
 
 
-async def test_token_error_maps_to_auth_expired(tmp_path: Any) -> None:
+async def test_rejected_credentials_fail_as_auth_expired_without_retry(tmp_path: Any) -> None:
     w = World(tmp_path)
-    w.api.token_error = {"code": "token_error", "message": "AADSTS7000222 secret expired"}
+    w.api.token_error = {
+        "code": "token_invalid_client",
+        "message": "Entra ID rejected the tenant app credentials",
+    }
     try:
         await w.tick()
     finally:
         await w.close()
     assert w.api.statuses() == ["auth_expired"]
+    update = w.api.status_updates[-1][1]
+    assert update["errorClass"] == "TenantCredentialsRejected"
+    assert "Rotate the client secret" in update["errorDetail"]
     assert w.queue.acks == ["lease-1"]
+    assert w.queue.retries == []
+    # 424 is not retried by the control-plane client: one token call only.
+    assert sum(1 for _, p in w.api.requests if p == "/api/vm/token") == 1
+
+
+async def test_transient_token_error_backs_off_and_requeues(tmp_path: Any) -> None:
+    w = World(tmp_path)
+    w.api.token_error = {"code": "token_error", "message": "identity provider unreachable"}
+    try:
+        await w.tick()
+    finally:
+        await w.close()
+    assert w.api.statuses() == ["backing_off"]
+    assert w.api.status_updates[-1][1]["errorClass"] == "ControlPlane:token_error"
+    assert w.queue.acks == []
+    assert w.queue.retries == [("lease-1", 300)]
 
 
 async def test_transient_graph_error_requeues_then_fails_after_attempts(tmp_path: Any) -> None:

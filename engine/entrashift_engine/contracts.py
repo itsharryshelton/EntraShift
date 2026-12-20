@@ -105,6 +105,31 @@ class MappingStatus(StrEnum):
     INVALID = "invalid"
 
 
+class ApiErrorCode(StrEnum):
+    """``error.code`` values in the control plane's standard error envelope.
+
+    Mirrors ``ApiErrorCode`` in ``shared/contracts.ts``. The engine branches on
+    a few of them: ``budget_exhausted`` (pause), ``rate_limited`` (wait),
+    ``token_invalid_client`` (fail the job as ``auth_expired``, no retry) and
+    ``token_error`` (transient: back off and retry).
+    """
+
+    UNAUTHORIZED = "unauthorized"
+    FORBIDDEN = "forbidden"
+    CSRF = "csrf"
+    RATE_LIMITED = "rate_limited"
+    BUDGET_EXHAUSTED = "budget_exhausted"
+    NOT_FOUND = "not_found"
+    VALIDATION = "validation"
+    CONFLICT = "conflict"
+    GRAPH_ERROR = "graph_error"
+    # Transient Graph-token failure (Entra unreachable / 5xx / throttled): 502.
+    TOKEN_ERROR = "token_error"
+    # Entra rejected the tenant app credentials (bad/expired secret): 424.
+    TOKEN_INVALID_CLIENT = "token_invalid_client"
+    INTERNAL = "internal"
+
+
 # --------------------------------------------------------------------------- #
 # Base model — camelCase on the wire, snake_case in Python
 # --------------------------------------------------------------------------- #

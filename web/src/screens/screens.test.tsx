@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { validateConnectForm } from './TenantConnections';
+import { validateConnectForm, ConsentChecklist, TenantConnections } from './TenantConnections';
 import { diffConfig, validateConfigForm, presentKeys } from './Settings';
 import { toAuditQuery } from './AuditLog';
 import { RETRYABLE, jobInView, MigrationMonitor } from './MigrationMonitor';
@@ -42,6 +42,52 @@ describe('validateConnectForm', () => {
     expect(
       validateConnectForm({ tenantId: GUID, clientId: GUID2, clientSecret: 'Abc8Q~secretvalue', secretExpiry: '' }),
     ).toEqual({});
+  });
+});
+
+describe('Tenant connection test result', () => {
+  const failed = (errorCode: 'token_invalid_client' | 'token_error', message: string) => ({
+    tokenAcquired: false,
+    tenantId: GUID,
+    scopes: [{ scope: 'User.Read.All', granted: false }],
+    missingConsents: ['User.Read.All'],
+    errorCode,
+    message,
+  });
+
+  it('tells the engineer to rotate a rejected secret, with a Rotate action', async () => {
+    const onRotate = vi.fn();
+    renderScreen(<ConsentChecklist result={failed('token_invalid_client', 'AADSTS7000222: expired')} onRotate={onRotate} />);
+    expect(screen.getByText(/Client secret rejected/)).toBeInTheDocument();
+    expect(screen.getByText(/AADSTS7000222/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate secret' }));
+    expect(onRotate).toHaveBeenCalledOnce();
+  });
+
+  it('presents a transient failure as temporary, without asking for rotation', () => {
+    renderScreen(<ConsentChecklist result={failed('token_error', 'identity provider unreachable')} />);
+    expect(screen.getByText(/looks temporary/)).toBeInTheDocument();
+    expect(screen.queryByText(/Client secret rejected/)).not.toBeInTheDocument();
+  });
+
+  it('opens the rotate dialog from a failed test on the Tenant Connections screen', async () => {
+    vi.mocked(tenants.list).mockResolvedValue([
+      {
+        id: 't1',
+        role: 'source',
+        tenantId: GUID,
+        clientId: GUID2,
+        displayName: null,
+        secretExpiry: null,
+        status: 'error',
+        lastTestedAt: null,
+      },
+    ]);
+    vi.mocked(tenants.test).mockResolvedValue(failed('token_invalid_client', 'AADSTS7000215: invalid secret'));
+    renderScreen(<TenantConnections />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Test' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Rotate secret' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 });
 

@@ -1,7 +1,7 @@
 /**
  * Entry point. Loads self-hosted fonts (Inter + JetBrains Mono via @fontsource),
- * design tokens, global + component styles, initialises reduced-motion tracking,
- * and mounts the app.
+ * design tokens, global + component styles, starts theme tracking (OS colour
+ * scheme + other tabs), and mounts the app over the static boot splash.
  */
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -20,9 +20,9 @@ import './styles/app.css';
 import './components/components.css';
 
 import App from './App';
-import { initReducedMotion } from './lib/theme';
+import { initTheme } from './lib/theme';
 
-initReducedMotion();
+initTheme();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('Root element #root not found');

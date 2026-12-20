@@ -51,7 +51,9 @@ apiRouter.use('/vm/*', budgetGuard);
 apiRouter.use(
   '*',
   createMiddleware<AppEnv>(async (c, next) => {
-    if (c.req.path.startsWith(VM_PREFIX)) return next(); // VM plane is guarded above
+    // VM plane is guarded above. Match the exact segment: a bare startsWith('/api/vm') would also
+    // have exempted e.g. '/api/vmfoo' from the session guard.
+    if (c.req.path === VM_PREFIX || c.req.path.startsWith(`${VM_PREFIX}/`)) return next();
     if (c.req.path === '/api/app-info') return next(); // public branding (no secrets) — pre-auth
     // Compose session+CSRF → rate limit → budget guard, then the route handler (`next`).
     await requireSession(c, async () => {

@@ -1,0 +1,45 @@
+version: 2
+
+# Weekly, grouped: one PR per ecosystem/folder for minor + patch updates, and one for majors,
+# so routine bumps don't flood the PR list. Security updates are still raised as they appear.
+updates:
+  - package-ecosystem: npm
+    directory: /worker
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      worker-minor-patch:
+        update-types: [minor, patch]
+      worker-major:
+        update-types: [major]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      web-minor-patch:
+        update-types: [minor, patch]
+      web-major:
+        update-types: [major]
+
+  - package-ecosystem: pip
+    directory: /engine
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      engine-minor-patch:
+        update-types: [minor, patch]
+      engine-major:
+        update-types: [major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]

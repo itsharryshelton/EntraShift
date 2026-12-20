@@ -26,6 +26,8 @@ env/
 *.env
 .env
 .env.*
+# Committed templates hold placeholders only, never real values.
+!.env.example
 secrets/
 *.pem
 *.key

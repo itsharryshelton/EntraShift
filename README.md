@@ -27,12 +27,12 @@ avoid serverless timeout/CPU limits and to keep all Cloudflare usage inside the 
 
 | Layer | Tech | Directory | Responsibility |
 | :--- | :--- | :--- | :--- |
-| **Control plane / Worker** | TypeScript · Hono · Cloudflare Workers | [`worker/`](./worker) | Web UI/API, Entra SSO, secret envelope encryption, D1 state, Queue dispatch, VM auth, free-tier budget governor |
+| **Control plane / Worker** | TypeScript · Hono · Cloudflare Workers | [`worker/`](./worker) | Web UI/API, Entra SSO, secret envelope encryption, D1 state, Queue dispatch, VM auth, free-tier budget governor, daily maintenance cron |
 | **Web UI** | React · Vite · TypeScript | [`web/`](./web) | The 9 admin console screens; design system; built to static assets served by the Worker |
-| **Migration engine / Compute** | Python · Microsoft Graph | [`engine/`](./engine) | Persistent worker service on an Azure VM: pulls jobs, exports/imports mail + files, throttling/backoff, checkpointing |
+| **Migration engine / Compute** | Python · Microsoft Graph | [`engine/`](./engine) | Persistent worker service on an Azure VM: pulls jobs, exports/imports mail + files, throttling/backoff, checkpointing, local item ledger for exact resume |
 | **Shared contract** | TypeScript + Markdown | [`shared/`](./shared) | Job/status/workload enums and the Worker↔Engine API contract both sides implement |
 | **Database** | SQL (D1) | [`worker/migrations/`](./worker/migrations) | D1 schema migrations (job state, mappings, audit log, budget counters) |
-| **Docs & scripts** | Markdown · PowerShell | [`docs/`](./docs) | App Registration setup, deployment, RBAC scoping |
+| **Docs & scripts** | Markdown · PowerShell | [`docs/`](./docs) | App Registration setup, deployment + upgrades, security model, RBAC scoping |
 
 ### Why the split matters (`compute` vs `worker`)
 
@@ -45,21 +45,23 @@ avoid serverless timeout/CPU limits and to keep all Cloudflare usage inside the 
   stay inside the 10k-ops/day free-tier budget.
 
 See [`shared/api-spec.md`](./shared/api-spec.md) for the exact contract and
-[`scopeofwork.md`](./scopeofwork.md) / [`branding-guidelines.md`](./branding-guidelines.md) for
-the full requirements and design system.
+[`branding-guidelines.md`](./branding-guidelines.md) for the design system. References such as
+"SoW §1" in the code and docs point to the project's scope-of-work document, which is kept outside
+this repository.
 
 ## Repository layout
 
 ```
 .
 ├─ worker/          # Cloudflare Worker control plane (TypeScript)
-│  ├─ src/          #   auth, crypto, db, routes, middleware, queue
-│  └─ migrations/   #   D1 SQL schema
-├─ web/             # React + Vite SPA (design system + 9 screens)
-├─ engine/          # Python migration engine (Azure VM)
+│  ├─ src/          #   auth, crypto, db, routes, middleware, cron
+│  ├─ migrations/   #   D1 SQL schema (append-only, numbered)
+│  └─ test/         #   Vitest inside workerd with a real local D1
+├─ web/             # React + Vite SPA (design system + 9 screens, Vitest tests)
+├─ engine/          # Python migration engine (Azure VM) + pytest suite
 ├─ shared/          # Worker↔Engine contract (TS types + API spec)
-├─ docs/            # App Reg setup, deployment, RBAC scoping
-├─ scopeofwork.md
+├─ docs/            # App Reg setup, deployment + upgrades, security model, scripts
+├─ .github/         # CI workflow + Dependabot
 └─ branding-guidelines.md
 ```
 
@@ -70,19 +72,41 @@ Each app has its own README with setup and run instructions:
 - [`worker/README.md`](./worker/README.md) — deploy the control plane, bind D1/Queues, set secrets
 - [`web/README.md`](./web/README.md) — build the UI
 - [`engine/README.md`](./engine/README.md) — run the migration engine on the Azure VM
-- [`docs/deployment.md`](./docs/deployment.md) — end-to-end deployment + the security review gate
+- [`docs/deployment.md`](./docs/deployment.md) — end-to-end deployment, the security review gate,
+  and **upgrading an existing deployment**
+- [`docs/app-registrations.md`](./docs/app-registrations.md) — the three Entra ID app registrations
+  and their least-privilege permissions
+- [`docs/security.md`](./docs/security.md) — security model and secret handling
+
+## Tests
+
+Each part has its own suite; none of them contacts Microsoft or Cloudflare (Graph, Entra, Access
+and the Queues API are faked). CI runs all three on every push and pull request
+([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
+
+| Part | Run from | Commands | What it uses |
+| :--- | :--- | :--- | :--- |
+| Worker | `worker/` | `npm ci` · `npm run typecheck` · `npm test` | Vitest inside workerd (`@cloudflare/vitest-plugin`) with a real local D1 and all migrations applied |
+| Web UI | `web/` | `npm ci` · `npm run typecheck` · `npm test` · `npm run build` | Vitest + React Testing Library (jsdom); the API client is mocked |
+| Engine | `engine/` | `pip install -e ".[dev]"` · `ruff check .` · `mypy entrashift_engine` · `pytest` | pytest with `httpx.MockTransport` fakes; Python 3.11+ |
 
 <img width="2560" height="1279" alt="msedge_Ubw5Dc9Grn" src="https://github.com/user-attachments/assets/dbdc609b-c3c3-48c0-a401-e2f6209d244b" />
 
 
 ## Security posture (summary)
 
-- No global admin credentials, ever. Access is via multi-tenant Entra ID **App Registrations with
-  application permissions + admin consent**, scoped least-privilege (see SoW §1).
+- No global admin credentials, ever. Access is via Entra ID **App Registrations with
+  application permissions + admin consent**, scoped least-privilege (see SoW §1 and
+  [`docs/app-registrations.md`](./docs/app-registrations.md)).
 - Tenant client secrets are **AES-256-GCM envelope-encrypted** under a master key held only as a
-  Cloudflare Worker Secret; only ciphertext is stored in D1; secrets are never returned to the
-  browser and never logged.
+  Cloudflare Worker Secret, and each ciphertext is bound to its own row; only ciphertext is stored
+  in D1; secrets are never returned to the browser and never logged.
 - Web UI gated by Entra ID SSO (OIDC Authorization Code + PKCE), restricted to an MSP security
-  group; server-side HttpOnly/Secure/SameSite=Strict sessions.
+  group; server-side `__Host-` HttpOnly/Secure/SameSite=Strict sessions, CSRF tokens plus
+  same-origin checks on every change, and security headers on Worker responses.
+- The engine's API accepts only a Cloudflare Access **service token**; the engine never holds a
+  tenant secret, only short-lived Graph tokens.
+
+Full detail: [`docs/security.md`](./docs/security.md).
 - EWS is **not used** (disabled by Microsoft from Oct 2026) — Exchange runs on the Graph mailbox
   import/export APIs.

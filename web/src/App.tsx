@@ -1,9 +1,14 @@
 /**
  * App — router + auth gate. Every route except the sign-in screen requires an
  * authenticated session (SoW Phase 0: no unauthenticated route other than the
- * sign-in redirect). While the session loads we show a neutral splash; if
- * unauthenticated we render the SignIn screen regardless of the requested path.
+ * sign-in redirect). While the session loads we show the same splash that
+ * index.html paints before the bundle runs; if unauthenticated we render the
+ * SignIn screen regardless of the requested path.
+ *
+ * SignIn is bundled eagerly (it is the first thing most visits need); every
+ * console screen is its own lazy chunk, loaded behind AppShell's <Suspense>.
  */
+import { lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
 import { AppShell } from './AppShell';
@@ -12,36 +17,47 @@ import { ToastProvider } from './components/Toast';
 import { Logo } from './components/Logo';
 import { Banner } from './components/Banner';
 import { Button } from './components/Button';
-
 import { SignIn } from './screens/SignIn';
-import { Dashboard } from './screens/Dashboard';
-import { TenantConnections } from './screens/TenantConnections';
-import { UserDiscovery } from './screens/UserDiscovery';
-import { MappingProvisioning } from './screens/MappingProvisioning';
-import { MigrationMonitor } from './screens/MigrationMonitor';
-import { MigrationReports } from './screens/MigrationReports';
-import { AuditLog } from './screens/AuditLog';
-import { Settings } from './screens/Settings';
 
+const Dashboard = lazy(() => import('./screens/Dashboard').then((m) => ({ default: m.Dashboard })));
+const TenantConnections = lazy(() =>
+  import('./screens/TenantConnections').then((m) => ({ default: m.TenantConnections })),
+);
+const UserDiscovery = lazy(() =>
+  import('./screens/UserDiscovery').then((m) => ({ default: m.UserDiscovery })),
+);
+const MappingProvisioning = lazy(() =>
+  import('./screens/MappingProvisioning').then((m) => ({ default: m.MappingProvisioning })),
+);
+const MigrationMonitor = lazy(() =>
+  import('./screens/MigrationMonitor').then((m) => ({ default: m.MigrationMonitor })),
+);
+const MigrationReports = lazy(() =>
+  import('./screens/MigrationReports').then((m) => ({ default: m.MigrationReports })),
+);
+const AuditLog = lazy(() => import('./screens/AuditLog').then((m) => ({ default: m.AuditLog })));
+const Settings = lazy(() => import('./screens/Settings').then((m) => ({ default: m.Settings })));
+
+/** Same markup and look as the static splash in index.html, so the hand-off doesn't flicker. */
 function Splash() {
   return (
-    <div className="signin">
-      <div className="row gap-3" aria-busy="true" role="status">
-        <Logo size={32} />
-        <span className="muted">Loading console…</span>
+    <div className="boot-splash" role="status">
+      <div className="boot-splash__inner">
+        <Logo size={32} withWordmark={false} />
+        <span>Loading EntraShift…</span>
       </div>
     </div>
   );
 }
 
-/** The control plane could not be reached at boot: say so and offer a retry. */
+/** EntraShift could not be reached at boot: say so and offer a retry. */
 function Unreachable({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <div className="signin">
       <div className="signin__card">
         <Logo size={40} />
-        <Banner tone="error" title="Control plane unreachable">
-          {message} Your session may still be valid — retry once the Worker responds.
+        <Banner tone="error" title="Can't reach EntraShift">
+          {message} Your session may still be valid. Try again in a moment.
         </Banner>
         <Button variant="primary" leftIcon={RefreshCw} onClick={onRetry}>
           Retry

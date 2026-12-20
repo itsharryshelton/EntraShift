@@ -2,6 +2,8 @@
 node_modules/
 dist/
 .vite/
+# Production source maps, kept out of dist/ by vite.config.ts (never deployed or committed).
+sourcemaps/
 
 # The root .gitignore excludes ".env.*"; keep the committed example template.
 !.env.example

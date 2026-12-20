@@ -6,13 +6,18 @@
  * prune). Every administrative action across the console is recorded
  * server-side with actor UPN + UTC timestamp.
  *
+ * Sensitive actions (tenant connect/disconnect, secret rotation, provisioning,
+ * password CSV download, config change, audit export) get a neutral badge with
+ * a ShieldAlert icon; red is reserved for failures. The "Sensitive" chip
+ * (?sensitive=1) filters the rows already loaded, client-side, and says so.
+ *
  * Applied filters live in the URL (?actor=&action=&from=&to=) so an
  * investigation can be bookmarked or shared. Dates are whole UTC days: the
  * "To" day is inclusive (sent as 23:59:59.999Z — a bare date would exclude
  * everything logged on that day, because the Worker compares ISO strings).
  */
 import { useEffect, useRef, useState } from 'react';
-import { ScrollText, Download, Search, X, RefreshCw } from 'lucide-react';
+import { ScrollText, Download, Search, X, RefreshCw, ShieldAlert } from 'lucide-react';
 import {
   Card,
   PageHeader,
@@ -23,15 +28,18 @@ import {
   DataGrid,
   EmptyState,
   Icon,
+  Time,
   useToast,
+  useFocusFirstInvalid,
   type Column,
 } from '../components';
 import { audit, describeError, isAbortError, type AuditQuery } from '../lib/api';
 import { useSetQuery } from '../lib/useQueryState';
 import { useSearchParams } from 'react-router-dom';
-import { formatDateTimeUtc } from '../lib/format';
+import { formatCount } from '../lib/format';
 import { dayEndIso, dayStartIso, todayUtc } from '../lib/validate';
 import type { AuditEntry, AuditAction } from '@shared/contracts';
+import './AuditLog.css';
 
 // All audit actions from contracts.ts, for the filter dropdown.
 const ACTIONS: AuditAction[] = [
@@ -53,14 +61,26 @@ const ACTIONS: AuditAction[] = [
   'audit_export',
 ];
 
-// Sensitive/notable actions get a colored badge; the rest are neutral.
-const ACTION_VARIANT: Partial<Record<AuditAction, 'warning' | 'error' | 'info'>> = {
-  tenant_disconnect: 'error',
-  secret_rotate: 'warning',
-  password_csv_download: 'error',
-  provision: 'info',
-  job_cancel: 'warning',
-};
+/**
+ * Security-relevant actions: they change who or what can reach a tenant,
+ * create accounts, expose credentials, or change or extract the record itself.
+ * Shown neutral + ShieldAlert (they succeeded; red is for failures only).
+ */
+export const SENSITIVE_ACTIONS: ReadonlySet<AuditAction> = new Set<AuditAction>([
+  'tenant_connect',
+  'tenant_disconnect',
+  'secret_rotate',
+  'provision',
+  'password_csv_download',
+  'config_change',
+  'audit_export',
+]);
+
+export const isSensitive = (e: Pick<AuditEntry, 'action'>) => SENSITIVE_ACTIONS.has(e.action);
+
+const actionLabel = (a: AuditAction) => a.replace(/_/g, ' ');
+
+const plural = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`;
 
 /** Form values: dates are YYYY-MM-DD as typed into <input type="date">. */
 export interface AuditFilters {
@@ -96,6 +116,8 @@ export function AuditLog() {
   const setQuery = useSetQuery();
   const applied = readFilters(params);
   const appliedKey = JSON.stringify(applied);
+  // Client-side over the loaded rows, so it is not part of `applied` (no refetch).
+  const sensitiveOnly = params.get('sensitive') === '1';
 
   const [form, setForm] = useState<AuditFilters>(applied);
   const [formError, setFormError] = useState<string | null>(null);
@@ -107,6 +129,8 @@ export function AuditLog() {
   const [exporting, setExporting] = useState(false);
   const [nonce, setNonce] = useState(0);
   const generation = useRef(0);
+  const filtersRef = useRef<HTMLFormElement>(null);
+  const focusInvalid = useFocusFirstInvalid();
 
   // Keep the form in step with the URL (back/forward, shared links).
   useEffect(() => {
@@ -161,6 +185,7 @@ export function AuditLog() {
   const apply = () => {
     if (form.from && form.to && form.from > form.to) {
       setFormError('“From” must be on or before “To”.');
+      focusInvalid(filtersRef.current);
       return;
     }
     setFormError(null);
@@ -177,8 +202,10 @@ export function AuditLog() {
   const clear = () => {
     setFormError(null);
     setForm({ actor: '', action: '', from: '', to: '' });
-    setQuery({ actor: null, action: null, from: null, to: null });
+    setQuery({ actor: null, action: null, from: null, to: null, sensitive: null });
   };
+
+  const toggleSensitive = () => setQuery({ sensitive: sensitiveOnly ? null : '1' });
 
   const exportCsv = async () => {
     setExporting(true);
@@ -196,8 +223,8 @@ export function AuditLog() {
     {
       key: 'time',
       header: 'Timestamp (UTC)',
-      width: '210px',
-      cell: (e) => <span className="mono text-xs">{formatDateTimeUtc(e.createdAt)}</span>,
+      width: '200px',
+      cell: (e) => <Time value={e.createdAt} format="datetime" className="text-sm" />,
     },
     {
       key: 'actor',
@@ -205,11 +232,11 @@ export function AuditLog() {
       cell: (e) => (
         <button
           type="button"
-          className="list-btn"
-          style={{ padding: 0, width: 'auto', display: 'inline' }}
+          className="audit-actor"
           title={`Show only entries by ${e.actorUpn}`}
           onClick={() => setQuery({ actor: e.actorUpn })}
         >
+          <span className="sr-only">Filter by </span>
           {e.actorUpn}
         </button>
       ),
@@ -217,11 +244,15 @@ export function AuditLog() {
     {
       key: 'action',
       header: 'Action',
-      cell: (e) => (
-        <Badge variant={ACTION_VARIANT[e.action] ?? 'neutral'}>
-          {e.action.replace(/_/g, ' ')}
-        </Badge>
-      ),
+      cell: (e) =>
+        isSensitive(e) ? (
+          <Badge variant="neutral" icon={ShieldAlert}>
+            {actionLabel(e.action)}
+            <span className="sr-only">, sensitive</span>
+          </Badge>
+        ) : (
+          <Badge variant="neutral">{actionLabel(e.action)}</Badge>
+        ),
     },
     {
       key: 'target',
@@ -232,16 +263,22 @@ export function AuditLog() {
       key: 'detail',
       header: 'Detail',
       mono: true,
-      cell: (e) => (
-        <span className="mono text-xs" style={{ wordBreak: 'break-all' }}>
-          {e.detail ?? '—'}
-        </span>
-      ),
+      cell: (e) => <span className="mono text-xs audit-detail">{e.detail ?? '—'}</span>,
     },
   ];
 
   const hasApplied = Boolean(applied.actor || applied.action || applied.from || applied.to);
   const dirty = JSON.stringify({ ...form, actor: form.actor.trim() }) !== appliedKey;
+  const rows = sensitiveOnly ? entries.filter(isSensitive) : entries;
+
+  let note = '';
+  if (!loading && error == null) {
+    note = sensitiveOnly
+      ? `${formatCount(rows.length)} sensitive of ${plural(entries.length, 'loaded entry', 'loaded entries')}.` +
+        (cursor ? ' Only loaded entries are filtered: load more to look further back.' : '')
+      : `${plural(entries.length, 'entry', 'entries')} loaded, newest first.` +
+        (cursor ? ' More are available.' : '');
+  }
 
   return (
     <div className="section-gap">
@@ -263,18 +300,25 @@ export function AuditLog() {
 
       <Card flush>
         <form
-          className="toolbar"
-          style={{ padding: 'var(--space-4) var(--space-6)', alignItems: 'flex-start' }}
+          ref={filtersRef}
+          className="audit-filters"
           aria-label="Audit log filters"
+          // The date range is checked in apply(); native min/max validation
+          // would block the submit with a browser bubble instead.
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
             apply();
           }}
         >
-          <div style={{ width: 240 }}>
+          <div className="audit-filters__actor">
             <Input
               label="Actor UPN"
+              type="search"
+              data-page-search=""
               placeholder="engineer@msp.com"
+              autoComplete="off"
+              spellCheck={false}
               value={form.actor}
               onChange={(e) => setForm((f) => ({ ...f, actor: e.target.value }))}
               hint="Exact match"
@@ -295,7 +339,7 @@ export function AuditLog() {
               <option value="">All actions</option>
               {ACTIONS.map((a) => (
                 <option key={a} value={a}>
-                  {a.replace(/_/g, ' ')}
+                  {actionLabel(a)}
                 </option>
               ))}
             </select>
@@ -319,22 +363,45 @@ export function AuditLog() {
               onChange={(e) => setForm((f) => ({ ...f, to: e.target.value }))}
             />
           </div>
-          <div className="row gap-2" style={{ alignSelf: 'flex-end', paddingBottom: formError ? 22 : 0 }}>
-            <Button type="submit" variant={dirty ? 'primary' : 'secondary'} leftIcon={Search}>
-              Apply
-            </Button>
-            {(hasApplied || dirty) && (
-              <Button type="button" variant="ghost" leftIcon={X} onClick={clear}>
-                Clear
+          {/* An empty label row lines the buttons up with the inputs, whatever
+              hints or errors sit under the fields. */}
+          <div className="field">
+            <span className="field__label" aria-hidden="true">
+              &nbsp;
+            </span>
+            <div className="row gap-2">
+              <Button type="submit" variant={dirty ? 'primary' : 'secondary'} leftIcon={Search}>
+                Apply
               </Button>
-            )}
+              {(hasApplied || dirty || sensitiveOnly) && (
+                <Button type="button" variant="ghost" leftIcon={X} onClick={clear}>
+                  Clear
+                </Button>
+              )}
+            </div>
           </div>
         </form>
 
+        <div className="audit-subbar">
+          <button
+            type="button"
+            className="audit-chip"
+            aria-pressed={sensitiveOnly}
+            onClick={toggleSensitive}
+          >
+            <Icon icon={ShieldAlert} size={16} />
+            Sensitive
+          </button>
+          <p className="audit-subbar__note" role="status">
+            {note}
+          </p>
+        </div>
+
         {error != null && (
-          <div style={{ padding: '0 var(--space-6) var(--space-4)' }}>
+          <div className="audit-banner">
             <Banner
               tone="error"
+              live="polite"
               title="Could not load the audit log"
               action={
                 <Button variant="secondary" size="sm" leftIcon={RefreshCw} onClick={() => setNonce((n) => n + 1)}>
@@ -349,22 +416,28 @@ export function AuditLog() {
 
         <DataGrid
           columns={columns}
-          rows={entries}
+          rows={rows}
           rowKey={(e) => e.id}
           loading={loading}
-          caption="Audit log entries, newest first"
+          caption={sensitiveOnly ? 'Sensitive audit log entries, newest first' : 'Audit log entries, newest first'}
           emptyState={
             <EmptyState
               icon={ScrollText}
               message={
                 error != null
                   ? 'Audit entries are unavailable.'
-                  : hasApplied
-                    ? 'No audit entries match the current filters.'
-                    : 'No audit entries recorded yet.'
+                  : sensitiveOnly && entries.length > 0
+                    ? `No sensitive actions among the ${plural(entries.length, 'loaded entry', 'loaded entries')}.`
+                    : hasApplied || sensitiveOnly
+                      ? 'No audit entries match the current filters.'
+                      : 'No audit entries recorded yet.'
               }
               action={
-                hasApplied ? (
+                sensitiveOnly && entries.length > 0 ? (
+                  <Button variant="secondary" onClick={toggleSensitive}>
+                    Show all entries
+                  </Button>
+                ) : hasApplied || sensitiveOnly ? (
                   <Button variant="secondary" onClick={clear}>
                     Clear filters
                   </Button>
@@ -375,7 +448,7 @@ export function AuditLog() {
         />
 
         {cursor && !loading && (
-          <div className="row" style={{ justifyContent: 'center', padding: 'var(--space-4)' }}>
+          <div className="audit-more">
             <Button
               variant="secondary"
               loading={loadingMore}

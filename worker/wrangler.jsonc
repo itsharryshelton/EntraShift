@@ -20,6 +20,12 @@
     "enabled": true
   },
 
+  // Daily maintenance (src/scheduled.ts): audit-log retention pruning (90 days by default),
+  // expired sessions, budget-counter history. Uses 1 of the 5 free-tier Cron Triggers.
+  "triggers": {
+    "crons": ["17 3 * * *"]
+  },
+
   // D1 — job state, mappings, audit log, budget counters.
   "d1_databases": [
     {
@@ -56,7 +62,10 @@
     "SESSION_TTL_SECONDS": "28800", // 8h max
     "MIN_POLL_INTERVAL_SEC": "30",
     "CF_ACCESS_TEAM_DOMAIN": "https://REPLACE.cloudflareaccess.com",
-    "CF_ACCESS_AUD": "REPLACE_WITH_ACCESS_APP_AUD_TAG" // audience of the VM service-token app
+    "CF_ACCESS_AUD": "REPLACE_WITH_ACCESS_APP_AUD_TAG", // audience of the VM service-token app
+    // Optional but recommended: comma-separated Client IDs of the Access service token(s) the VM
+    // engine uses. When set, only those tokens are accepted on /api/vm/*.
+    "CF_ACCESS_SERVICE_TOKEN_IDS": ""
   }
 
   // Secrets — set out-of-band, NEVER in this file or source:

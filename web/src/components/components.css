@@ -974,7 +974,14 @@
  * elevation 3. No z-index: the top layer stacks above everything.
  * ==================================================================== */
 .modal {
-  /* Reset the UA dialog box; `display` only applies while [open]. */
+  /* Reset the UA dialog box; `display` only applies while [open].
+     Centring: the UA centres a modal dialog with `inset: 0; margin: auto`, but the global
+     `* { margin: 0 }` reset (global.css) beats UA styles and pinned it top-left. Restate the
+     centring here; `fit-content` keeps `inset: 0` from stretching the box. */
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  block-size: fit-content;
   padding: 0;
   inline-size: min(520px, 100% - 2 * var(--space-6));
   max-inline-size: none;

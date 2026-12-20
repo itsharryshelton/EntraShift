@@ -5,6 +5,7 @@ build/
 .wrangler/
 .dev.vars
 .dev.vars.*
+!.dev.vars.example
 *.local
 .vite/
 coverage/
@@ -41,3 +42,6 @@ Thumbs.db
 !.vscode/extensions.json
 scopeofwork.md
 .claude
+# --- Local dev artefacts ---
+*.tsbuildinfo
+cookies.txt

@@ -30,6 +30,7 @@ export const REQUIRED_SCOPES: Record<TenantRole, string[]> = {
     'MailboxFolder.ReadWrite.All',
     'Files.ReadWrite.All',
     'Sites.FullControl.All',
+    'Domain.Read.All', // auto_create target UPNs (default verified domain)
   ],
 };
 

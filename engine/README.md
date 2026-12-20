@@ -219,5 +219,5 @@ entrashift-engine                # or: python -m entrashift_engine
 ## Deployment gate
 
 Deploying this engine against a real tenant requires the IT/security review
-gate in [`../scopeofwork.md`](../scopeofwork.md) §5 to have passed. Flag an
+gate in [`../docs/deployment.md`](../docs/deployment.md#11-security-review-gate) to have passed. Flag an
 IT/security review before connecting to production.

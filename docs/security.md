@@ -147,8 +147,8 @@ security-gate check in [deployment.md](./deployment.md#11-security-review-gate))
 4. the per-session **CSRF token** (from `GET /api/me`) echoed in `X-CSRF-Token`, compared in
    constant time.
 
-`GET /api/passwords/download` changes state, so it also enforces steps 2–3, validates
-`X-CSRF-Token` when sent, and requires `acknowledge=true`. Clients that send neither
+`POST /api/passwords/download` is state-changing like any other write: it enforces all four
+steps and requires `acknowledge=true`. Clients that send neither
 `Sec-Fetch-Site` nor `Origin` (non-browsers) still need the session cookie and the CSRF token.
 
 **Rate limits (`middleware/ratelimit.ts`).** 120 requests/min per session on the UI API and
@@ -215,9 +215,9 @@ microphone, geolocation, payment and USB.
 
 **Gap:** with `run_worker_first` limited to `/api/*` and `/auth/*`, static assets — including
 `index.html` served for client-side routes — come straight from Workers Static Assets and do not
-pass through this middleware. They get these headers only from a `_headers` file in the web build
-(`web/public/_headers`), which is not yet in the repo. Until it is, the UI pages themselves carry
-no CSP or framing protection from EntraShift.
+pass through this middleware. They get the same headers from `web/public/_headers`, which Vite
+copies into the build. Both are generated from one source (`shared/securityHeaders.ts`), and
+`web/src/securityHeaders.test.ts` fails if they drift or an inline script is reintroduced.
 
 Errors: unexpected exceptions return a generic `internal` envelope with no stack or detail; the
 message goes only to `console.error`.
@@ -274,7 +274,7 @@ Because temporary passwords never start with a symbol, the escaping never alters
 | Open redirect | Post-login path restricted to same-origin relative paths. |
 | Unauthorised UI access | Entra SSO restricted to the MSP security group, enforced at both Entra (assignment required) and the Worker (group claim, or Graph on overage; fail closed). |
 | Forged VM requests | `/api/vm/*` requires a valid Access **service-token** JWT (`aud`, issuer, expiry, no `email`, optional Client-ID allow-list); fails closed when unconfigured (§6). |
-| Clickjacking / content injection | `X-Frame-Options: DENY`, CSP `frame-ancestors 'none'` on Worker responses; static assets need `_headers` (§7 gap). |
+| Clickjacking / content injection | `X-Frame-Options: DENY`, CSP `frame-ancestors 'none'` on Worker responses; static assets via `web/public/_headers`. |
 | Spreadsheet formula injection | CSV cells neutralised on export (§9). |
 | Double delivery of passwords | Atomic claim-and-purge in one D1 transaction (§8). |
 | Over-privileged Graph access | Least-privilege application permissions (SoW §1; [app-registrations.md](./app-registrations.md)); `Directory.ReadWrite.All` excluded; mailbox scoping via ApplicationAccessPolicy / RBAC for Applications. |

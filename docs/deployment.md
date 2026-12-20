@@ -293,8 +293,8 @@ MSP-group member and confirm the dashboard loads with the free-tier budget indic
 > client-side routes) **without running the Worker**, so the Worker's SPA Content-Security-Policy
 > does not reach those responses. Static assets get the same headers only from a `_headers` file
 > in the build output (`web/public/_headers`, mirroring `SPA_CSP` in
-> `worker/src/middleware/headers.ts`). Check that file exists before production; at the time of
-> writing it is not yet in the repo.
+> `worker/src/middleware/headers.ts`; both come from `shared/securityHeaders.ts`). After deploying,
+> check that `index.html` is served with the `Content-Security-Policy` header.
 
 > **Public URL / DNS is a security-review-gated step.** For test deployments keep the hostname
 > private or behind Access. Do not attach a production/customer-facing hostname before the

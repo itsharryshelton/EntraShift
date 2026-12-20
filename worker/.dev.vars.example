@@ -16,6 +16,7 @@ MASTER_ENCRYPTION_KEY="REPLACE_WITH_BASE64_32_BYTE_KEY"
 OIDC_CLIENT_SECRET="REPLACE_WITH_UI_APP_CLIENT_SECRET"
 
 # --- Vars (mirror wrangler.jsonc for local dev) ---------------------------------
+PROJECT_NAME="Local dev"
 ENTRA_TENANT_ID="REPLACE_WITH_MSP_TENANT_ID"
 OIDC_CLIENT_ID="REPLACE_WITH_UI_APP_CLIENT_ID"
 OIDC_REDIRECT_URI="http://localhost:8787/auth/callback"
@@ -24,3 +25,5 @@ SESSION_TTL_SECONDS="28800"
 MIN_POLL_INTERVAL_SEC="30"
 CF_ACCESS_TEAM_DOMAIN="https://REPLACE.cloudflareaccess.com"
 CF_ACCESS_AUD="REPLACE_WITH_ACCESS_APP_AUD_TAG"
+# Optional: comma-separated Access service-token Client IDs allowed on /api/vm/*.
+CF_ACCESS_SERVICE_TOKEN_IDS=""

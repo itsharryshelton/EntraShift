@@ -230,11 +230,6 @@ app-only token and checks the `roles` claim against the permissions the Worker r
 (`REQUIRED_SCOPES` in `worker/src/graph/client.ts`), reporting per-permission pass/fail and any
 missing consent (api-spec `POST /api/tenants/:id/test`).
 
-> At the time of writing the destination test checks the five original destination permissions
-> and does **not** check `Domain.Read.All`. Confirm that one in the Entra admin center (*Enterprise
-> applications → EntraShift Migration (destination) → Permissions*) or by mapping one user as
-> `auto_create` without a target and checking it resolves.
-
 ---
 
 ## 3. Scoping application permissions to migration targets (strongly recommended)
@@ -332,5 +327,5 @@ SoW §5).
 - [ ] Mailbox scoping (ApplicationAccessPolicy or RBAC for Applications) applied for pilots /
       where the customer requires it.
 - [ ] `MailboxItem.*` metering/billing confirmed for the planned migration volume.
-- [ ] Tenant Connections **Test connection** shows all scopes green for both tenants, and
-      `Domain.Read.All` is confirmed on the destination app (see the note in §2.3).
+- [ ] Tenant Connections **Test connection** shows all scopes green for both tenants (the
+      destination test includes `Domain.Read.All`).

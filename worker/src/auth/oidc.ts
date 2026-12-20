@@ -17,7 +17,7 @@
  * Group-claim overage: when a user is in more groups than fit in the token (200 for JWTs), Entra
  * omits `groups` and emits `_claim_names.groups` (or `hasgroups`). We then resolve membership
  * server-side with the SSO app's OWN app-only token via Graph `POST /users/{oid}/checkMemberGroups`
- * (needs the application permission `GroupMember.Read.All` on the SSO app registration, admin
+ * (needs the application permissions `GroupMember.Read.All` + `User.ReadBasic.All` on the SSO app registration, admin
  * consented). If that is not possible the sign-in fails CLOSED with an explicit message.
  */
 
@@ -175,7 +175,7 @@ async function checkGroupMembershipViaGraph(env: Env, oid: string): Promise<bool
     err.forbidden(
       'Group membership could not be verified',
       'Your account is in too many groups for the sign-in token. Ask an administrator to grant the SSO app ' +
-        'GroupMember.Read.All (application) or to configure group filtering on the app registration.',
+        'GroupMember.Read.All + User.ReadBasic.All (application) or to configure group filtering on the app registration.',
     );
   let accessToken: string;
   try {

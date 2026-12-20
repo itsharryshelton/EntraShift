@@ -81,7 +81,7 @@ Worker matches them exactly so the VM engine and Web UI interoperate.
    `ALLOWED_GROUP_ID` (prefer a group-filtered claim). If a user is in too many groups Entra sends
    an *overage* marker instead of the list; the Worker then asks Graph
    (`POST /users/{oid}/checkMemberGroups`) with an app token for the same registration, which
-   needs the **application** permission `GroupMember.Read.All` (admin-consented). Without it,
+   needs the **application** permissions `GroupMember.Read.All` + `User.ReadBasic.All` (admin-consented). Without it,
    overage users are refused (fail closed).
 6. **Source/destination app registrations** — as in the deployment guide. Additionally, the
    destination app needs `Domain.Read.All` for `auto_create` mapping (the Worker derives
@@ -175,7 +175,7 @@ drifts from the shared constants or if `index.html` gains an inline script.
   one D1 upsert at most every 15 s (or once 100 D1 writes are pending), via `waitUntil`. Counts
   can lag by ≤15 s and an isolate eviction can lose a few seconds of counts — an accepted
   trade-off versus one D1 write per request.
-- **Soft threshold** (`budgetSoftFraction`, default 0.8) → `budget.degraded` and
+- **Soft threshold** (`budgetSoftFraction`, default 0.85) → `budget.degraded` and
   `EngineConfig.paused = true`; the engine stops dequeuing.
 - **Hard cap** (100% of any daily limit) → every state-changing request (UI and VM API) gets 429
   `budget_exhausted`; reads keep working. D1 itself rejects writes past the free limit, so this
@@ -213,8 +213,8 @@ write per accepted engine write (metered by the budget governor).
   UI before deploying.
 - `itemsSucceeded` in reports is derived (`progressCurrent − skipped − failed`, floored at 0).
 - OneDrive pre-provisioning (in `routes/provision.ts`) uses a batched drive-root touch as a
-  best-effort trigger; guaranteed pre-provisioning via the SharePoint Admin API is documented
-  for the deployment guide.
+  best-effort trigger. It is not guaranteed: if a destination OneDrive is not ready when its job
+  starts, the engine fails that job and it can be retried.
 - Provisioning uses Graph `$batch` (20 requests per call): for 100 users that is ~15 Graph
   subrequests instead of ~300, which keeps the call within the free-tier 50-subrequest limit.
 - A job can only be re-created, retried or delta'd through conditional state transitions; a

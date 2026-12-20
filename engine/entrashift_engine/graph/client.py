@@ -204,11 +204,15 @@ class GraphClient:
     # --- waiting -----------------------------------------------------------
 
     async def _wait(self, delay: float) -> None:
-        """Sleep ``delay`` seconds, raising ``StopRequested`` on shutdown."""
-        if self._stop is not None and self._stop.is_set():
-            raise StopRequested("engine stopping")
+        """Sleep ``delay`` seconds, raising ``StopRequested`` on shutdown.
+
+        A zero wait never raises: requests made while winding down (e.g.
+        cancelling an upload session) still go out.
+        """
         if delay <= 0:
             return
+        if self._stop is not None and self._stop.is_set():
+            raise StopRequested("engine stopping")
         if self._stop is None:
             await asyncio.sleep(delay)
             return

@@ -126,8 +126,16 @@ class ThrottledError(GraphError):
 
 
 class ItemFailedError(GraphError):
-    """A single item failed in a way the migrator detected itself (size
-    mismatch, hash mismatch, ...). Recorded via skip-and-log, never job-fatal."""
+    """A single item failed in a way the migrator detected itself (source
+    changed mid-copy, path too long, ...). Recorded via skip-and-log, never
+    job-fatal, and not retried."""
+
+    def __init__(self, message: str, *, graph_code: str, detail: str | None = None) -> None:
+        super().__init__(message, graph_code=graph_code, detail=detail)
+
+    @property
+    def transient(self) -> bool:
+        return False
 
 
 def classify_graph_error(

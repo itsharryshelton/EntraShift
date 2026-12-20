@@ -54,13 +54,9 @@ async def test_retry_after_is_honoured_on_429(monkeypatch: pytest.MonkeyPatch) -
         return httpx.Response(200, json={"ok": True})
 
     governor = ThrottleGovernor(per_tenant=4, per_mailbox=2)
-    client = GraphClient(
-        _fake_token, governor, transport=httpx.MockTransport(handler)
-    )
+    client = GraphClient(_fake_token, governor, transport=httpx.MockTransport(handler))
     try:
-        resp = await client.request(
-            "GET", "/me", role=TenantRole.SOURCE, tenant_id="tenant-xyz"
-        )
+        resp = await client.request("GET", "/me", role=TenantRole.SOURCE, tenant_id="tenant-xyz")
         assert resp.status_code == 200
         assert calls["n"] == 2  # retried exactly once
         assert len(slept) == 1
@@ -106,9 +102,7 @@ async def test_backoff_grows_without_retry_after(monkeypatch: pytest.MonkeyPatch
 
     # Force full-jitter to return the ceiling so growth is observable.
     monkeypatch.setattr("entrashift_engine.graph.client.asyncio.sleep", fake_sleep)
-    monkeypatch.setattr(
-        "entrashift_engine.graph.client.random.uniform", lambda _a, b: b
-    )
+    monkeypatch.setattr("entrashift_engine.graph.client.random.uniform", lambda _a, b: b)
 
     def handler(request: httpx.Request) -> httpx.Response:
         # Always 429 without Retry-After -> exhausts retries.

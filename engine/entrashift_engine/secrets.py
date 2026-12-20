@@ -44,21 +44,35 @@ class SecretsProvider(ABC):
         """Return the secret value for ``name`` or raise ``KeyError``."""
         raise NotImplementedError
 
+    def invalidate(self, name: str) -> None:  # noqa: B027 - optional hook
+        """Forget any cached value for ``name`` (called after the credential
+        was rejected, so a rotated secret is re-read). No-op by default."""
+
 
 class EnvSecrets(SecretsProvider):
     """Local-dev fallback: read secrets from environment variables / ``.env``.
 
     NOT for production use — environment variables are visible to the process
     tree and can leak into crash dumps. Use ``KeyVaultSecrets`` on the VM.
+
+    The process environment wins; otherwise the value is read from the ``.env``
+    file. (pydantic-settings reads ``.env`` for ``Settings`` but does not
+    export it, so without this the documented ``.env`` workflow never found
+    the CF_* secrets.)
     """
+
+    def __init__(self, env_file: str | None = ".env") -> None:
+        self._file_values: dict[str, str | None] = {}
+        if env_file and os.path.exists(env_file):
+            from dotenv import dotenv_values
+
+            self._file_values = dict(dotenv_values(env_file))
 
     async def get(self, name: str) -> str:
         env_name = _ENV_NAMES.get(name, name.replace("-", "_").upper())
-        value = os.environ.get(env_name)
+        value = os.environ.get(env_name) or self._file_values.get(env_name)
         if not value:
-            raise KeyError(
-                f"secret {name!r} not found (env var {env_name!r} is unset)"
-            )
+            raise KeyError(f"secret {name!r} not found (env var {env_name!r} is unset)")
         return value
 
 
@@ -94,6 +108,9 @@ class KeyVaultSecrets(SecretsProvider):
         credential = DefaultAzureCredential()
         self._client = SecretClient(vault_url=self._vault_url, credential=credential)
         return self._client
+
+    def invalidate(self, name: str) -> None:
+        self._cache.pop(name, None)
 
     async def get(self, name: str) -> str:
         import time

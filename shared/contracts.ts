@@ -103,6 +103,12 @@ export interface Job {
    */
   checkpoint: Record<string, unknown> | null;
   attempts: number;
+  /**
+   * Monotonic dispatch counter, bumped every time the control plane (re)dispatches the job
+   * (create / re-issue, retry, delta). Matches `JobDispatchMessage.dispatchSeq` of the newest
+   * message; a message with a LOWER seq is a stale redelivery and must be acked without work.
+   */
+  dispatchSeq: number;
   errorClass: string | null;
   errorDetail: string | null;
   createdAt: string;

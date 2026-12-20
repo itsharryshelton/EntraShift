@@ -118,6 +118,12 @@ fails, the message is left for redelivery. Messages that cannot be parsed are
 delayed `queue_poison_retry_delay_sec` and dropped after
 `queue_poison_max_attempts`.
 
+A message whose `dispatchSeq` is lower than the job's current `dispatchSeq`
+is a stale redelivery (the job was retried, re-issued or given a delta pass
+since): it is acked without any work. If the job's `dispatchSeq` moves past the
+running message mid-job, the run stops like a cancellation and leaves the job
+to the newer message, which resumes from the checkpoint.
+
 Progress writes read the job first and stop the job if it was cancelled or
 deleted (the Worker's progress endpoint overwrites `status`, so this check is
 the engine's guard). The 30 s progress floor is never bypassed: a server 429

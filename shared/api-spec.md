@@ -85,11 +85,22 @@ before any Cloudflare cap is hit.
 | :--- | :--- | :--- | :--- |
 | GET | `/api/vm/config` | → `EngineConfig` | Polled at start-up and periodically (respecting `minPollIntervalSec`). |
 | POST | `/api/vm/token` | `VmTokenRequest` → `VmTokenResponse` | Worker runs the client-credentials flow using the decrypted client secret and returns a **short-lived** Graph token. The client secret never leaves the Worker. |
-| GET | `/api/vm/jobs/:id` | → `Job` | Fetch current job state (for resume after reboot). |
+| GET | `/api/vm/jobs/:id` | → `Job` | Fetch current job state (for resume after reboot), incl. `checkpoint` and `dispatchSeq`. |
 | POST | `/api/vm/jobs/:id/status` | `StatusUpdate` → `{ ok }` | Explicit transition (e.g. `provisioning`→`running`, or a distinct failure state). |
 | POST | `/api/vm/jobs/:id/progress` | `ProgressUpdate` → `{ ok }` | **≤ 1 write / job / 30 s.** Server rejects (429) over-frequent calls. |
 | POST | `/api/vm/jobs/:id/checkpoint` | `CheckpointUpdate` → `{ ok }` | Durable resume point. |
 | POST | `/api/vm/jobs/:id/items` | `ItemLogBatch` → `{ inserted }` | Batched item-level skip/fail records. |
+
+### Dispatch sequence (stale messages)
+Every (re)dispatch — create / re-issue, retry, delta — bumps `Job.dispatchSeq` and sends a
+`JobDispatchMessage` carrying the same value. Queues delivers at least once, so the engine compares
+them when it claims a message:
+- `message.dispatchSeq < job.dispatchSeq` → a stale redelivery: **ack it without doing any work**.
+  So is a message for a job that is already terminal, or a `full` message for a job that is
+  `delta_pending`.
+- While running, the engine re-reads the job before each progress write; if `job.dispatchSeq` has
+  moved past its message (e.g. the job was cancelled and retried before the engine saw the cancel),
+  the newer message owns the job: the old run stops without writing a status and acks its message.
 
 ### Engine polling / write discipline (free-tier critical)
 - **Never** poll faster than `minPollIntervalSec` (default 30 s). The Worker enforces a server-side

@@ -311,8 +311,15 @@ describe('VM job writes', () => {
     await e.DB.prepare(`UPDATE jobs SET checkpoint = '{"cursor":"abc"}' WHERE id = ?`).bind(id).run();
     const res = await vm(e, kit, 'GET', `/api/vm/jobs/${id}`);
     const job = await json(res);
-    expect(job).toMatchObject({ id, status: 'running', checkpoint: { cursor: 'abc' }, workload: 'exchange' });
+    expect(job).toMatchObject({ id, status: 'running', checkpoint: { cursor: 'abc' }, workload: 'exchange', dispatchSeq: 1 });
     expect((await vm(e, kit, 'GET', '/api/vm/jobs/nope')).status).toBe(404);
+  });
+
+  it('GET /api/vm/jobs/:id exposes the current dispatchSeq (engine drops older messages)', async () => {
+    const { e, kit } = await setup();
+    const id = await seedJob(e, { status: 'running' });
+    await e.DB.prepare('UPDATE jobs SET dispatch_seq = 7 WHERE id = ?').bind(id).run();
+    expect((await json(await vm(e, kit, 'GET', `/api/vm/jobs/${id}`))).dispatchSeq).toBe(7);
   });
 
   it('a corrupt stored checkpoint does not make the job unreadable', async () => {

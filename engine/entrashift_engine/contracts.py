@@ -173,6 +173,10 @@ class Job(_WireModel):
     bytes_total: int | None = None
     delta_token: str | None = None
     attempts: int = 0
+    # Monotonic dispatch counter (bumped on create / retry / delta). A queue
+    # message whose ``dispatch_seq`` is lower is a stale redelivery. 0 = a
+    # control plane that predates the field (never treated as newer).
+    dispatch_seq: int = 0
     error_class: str | None = None
     error_detail: str | None = None
     created_at: str

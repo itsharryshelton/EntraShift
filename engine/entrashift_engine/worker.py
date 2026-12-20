@@ -25,7 +25,8 @@ Outcomes:
     outcome       status written                                    message
     ============  ===============================================  ===========
     completed     ``completed``                                     ack
-    cancelled     none (the engineer / control plane already did)   ack
+    cancelled     none (the engineer / control plane already did,   ack
+                  or a newer dispatch superseded this run)
     paused        ``paused``                                        retry later
     shutdown      none (job stays ``running``; resumes on restart)  release now
     throttled     ``backing_off``                                   retry later
@@ -297,15 +298,27 @@ class EngineWorker:
             await self._queue.retry(pulled.lease_id, self._settings.job_requeue_delay_sec)
             return
 
-        # Stale dispatch: the job already reached a terminal state (or was
-        # cancelled), or a delta pass superseded this full-pass message.
-        stale = job.status in TERMINAL_STATUSES or (
-            dispatch.pass_ != "delta" and job.status == JobStatus.DELTA_PENDING
+        # Stale dispatch: a newer dispatch exists (a redelivered message from
+        # before a retry / re-issue / delta), the job already reached a terminal
+        # state (or was cancelled), or a delta pass superseded this full-pass
+        # message. Ack it without doing any work.
+        superseded = dispatch.dispatch_seq < job.dispatch_seq
+        stale = (
+            superseded
+            or job.status in TERMINAL_STATUSES
+            or (dispatch.pass_ != "delta" and job.status == JobStatus.DELTA_PENDING)
         )
         if stale:
             log.info(
                 "stale_dispatch_acked",
-                extra={"job_id": job.id, "status": job.status.value, "pass": dispatch.pass_},
+                extra={
+                    "job_id": job.id,
+                    "status": job.status.value,
+                    "pass": dispatch.pass_,
+                    "dispatch_seq": dispatch.dispatch_seq,
+                    "job_dispatch_seq": job.dispatch_seq,
+                    "superseded": superseded,
+                },
             )
             await self._queue.ack([pulled.lease_id])
             return

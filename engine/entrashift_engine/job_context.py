@@ -148,7 +148,10 @@ class JobContext:
 
         ``cancelled`` (or any terminal status we did not set ourselves, which
         means someone else owns the outcome now) stops the migrator. A 404
-        means the job was deleted.
+        means the job was deleted. A higher ``dispatchSeq`` than our message's
+        means the job was re-dispatched (e.g. cancelled and retried before we
+        noticed the cancel): the newer message owns the job, so this run stops
+        and leaves it to resume from the checkpoint.
         """
         try:
             job = await self.control_plane.get_job(self.job_id)
@@ -161,6 +164,16 @@ class JobContext:
                 )
             return
         if job.status in TERMINAL_STATUSES:
+            self._mark_cancelled(job.status)
+        elif job.dispatch_seq > self.dispatch.dispatch_seq:
+            log.info(
+                "job_superseded_by_newer_dispatch",
+                extra={
+                    "job_id": self.job_id,
+                    "dispatch_seq": self.dispatch.dispatch_seq,
+                    "job_dispatch_seq": job.dispatch_seq,
+                },
+            )
             self._mark_cancelled(job.status)
 
     def _mark_cancelled(self, status: JobStatus | None) -> None:

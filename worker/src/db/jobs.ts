@@ -71,6 +71,7 @@ function map(r: JobRowRaw): Job {
     deltaToken: r.delta_token,
     checkpoint: parseCheckpoint(r.checkpoint),
     attempts: r.attempts,
+    dispatchSeq: r.dispatch_seq,
     errorClass: r.error_class,
     errorDetail: r.error_detail,
     createdAt: r.created_at,

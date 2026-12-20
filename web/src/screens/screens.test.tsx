@@ -154,6 +154,7 @@ function job(p: Partial<Job> & { id: string; status: Job['status'] }): Job {
     deltaToken: null,
     checkpoint: null,
     attempts: 0,
+    dispatchSeq: 1,
     errorClass: null,
     errorDetail: null,
     createdAt: '2026-12-20T00:00:00Z',

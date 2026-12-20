@@ -68,11 +68,27 @@
 }
 
 .btn--danger {
-  background: var(--color-error);
+  background: var(--color-danger-fill);
   color: #fff;
 }
 .btn--danger:hover:not(:disabled) {
-  filter: brightness(0.92);
+  background: var(--color-danger-fill-hover);
+}
+/* Router links rendered as buttons (ButtonLink). */
+.btn--link,
+.btn--link:hover {
+  text-decoration: none;
+}
+.btn--link.btn--primary:hover {
+  background: var(--color-primary-hover);
+}
+.btn--link.btn--secondary:hover {
+  background: var(--color-surface-2);
+  border-color: var(--color-text-muted);
+}
+.btn--link.btn--ghost:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text-primary);
 }
 
 .btn:disabled,
@@ -185,7 +201,7 @@
   align-items: center;
   gap: 6px;
   font-size: var(--fs-xs);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 /* ==================================================================== *
@@ -244,17 +260,17 @@
 }
 .badge--success {
   background: var(--color-success-subtle);
-  color: var(--color-success);
+  color: var(--color-success-text);
   border-color: color-mix(in srgb, var(--color-success) 30%, transparent);
 }
 .badge--warning {
   background: var(--color-warning-subtle);
-  color: var(--color-warning);
+  color: var(--color-warning-text);
   border-color: color-mix(in srgb, var(--color-warning) 30%, transparent);
 }
 .badge--error {
   background: var(--color-error-subtle);
-  color: var(--color-error);
+  color: var(--color-error-text);
   border-color: color-mix(in srgb, var(--color-error) 30%, transparent);
 }
 .badge--info {
@@ -357,6 +373,41 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
 .data-grid__skeleton {
   height: 14px;
   width: 100%;
+}
+.data-grid tbody tr.data-grid__row--selected td {
+  background: var(--color-primary-subtle);
+}
+/* Keyboard row focus (roving tabindex): ring inside the row + tint. */
+.data-grid tbody tr:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+.data-grid tbody tr:focus-visible td {
+  background: var(--color-primary-subtle);
+}
+.data-grid__select {
+  width: 40px;
+}
+.data-grid__select input {
+  accent-color: var(--color-primary);
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+}
+.data-grid__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-weight: var(--fw-medium);
+  color: inherit;
+}
+.data-grid__sort:hover,
+.data-grid__sort--active {
+  color: var(--color-text-primary);
 }
 
 /* ==================================================================== *
@@ -503,12 +554,25 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   position: fixed;
   right: var(--space-6);
   bottom: var(--space-6);
-  z-index: 200;
+  /* Above the modal overlay so feedback from a dialog action stays visible. */
+  z-index: 400;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   width: 360px;
   max-width: calc(100vw - 2 * var(--space-6));
+  pointer-events: none;
+}
+.toast-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.toast-stack:empty {
+  display: none;
+}
+.toast {
+  pointer-events: auto;
 }
 .toast {
   display: flex;
@@ -624,6 +688,16 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
   padding: var(--space-6);
   overflow-y: auto;
 }
+.modal__form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.modal__description {
+  font-size: var(--fs-sm);
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-4);
+}
 .modal__footer {
   display: flex;
   justify-content: flex-end;
@@ -682,6 +756,9 @@ button.workload-pill:hover:not(:disabled):not(.workload-pill--active) {
 }
 .status-card--error {
   border: 1px solid var(--color-error);
+}
+.status-card--loading {
+  border: 1px solid var(--color-border);
 }
 .status-card__head {
   display: flex;

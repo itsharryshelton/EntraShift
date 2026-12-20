@@ -1,98 +1,165 @@
 /**
- * Theme management (branding §6.4, §9).
+ * Theme management (branding §6.4).
  *
- * - Persists the chosen theme in localStorage under `entrashift.theme`.
- * - Falls back to the OS `prefers-color-scheme` when nothing is stored.
- * - Exposes a React hook + a small pub/sub so any component can toggle.
- * - Also tracks `prefers-reduced-motion` and reflects it on <html> so CSS and
- *   the ProgressBar component can render static fills (§9).
+ * The console follows the OS colour scheme by default. The top-bar toggle is a
+ * two-state control over three underlying states:
+ *
+ *   - no stored value  → follow `prefers-color-scheme`, live (matchMedia change)
+ *   - stored 'light'   → pinned light
+ *   - stored 'dark'    → pinned dark
+ *
+ * Toggling targets the opposite of what is rendered now. If that target is what
+ * the OS asks for anyway, the override is cleared (the user is undoing their
+ * adjustment); otherwise it is stored literally. A stored value is never
+ * dropped just because the OS later changes to match it, so a pin survives
+ * automatic day/night switching. Other tabs follow via the `storage` event.
+ *
+ * <html data-theme> always carries the RESOLVED theme (tokens.css keys off
+ * it); <meta name="color-scheme"> carries the override, or "light dark" when
+ * following the system. public/theme-init.js applies the same rules before
+ * first paint; keep the storage key in sync with it.
  */
 
-import { useSyncExternalStore, useCallback } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 export type Theme = 'light' | 'dark';
+/** The stored override; `null` means "follow the system". */
+export type ThemeOverride = Theme | null;
 
-const STORAGE_KEY = 'entrashift.theme';
+export const THEME_STORAGE_KEY = 'entrashift.theme';
+const DARK_QUERY = '(prefers-color-scheme: dark)';
 
-function readStored(): Theme | null {
+/* ---- pure rules (exported for tests) ---- */
+
+export function resolveTheme(override: ThemeOverride, system: Theme): Theme {
+  return override ?? system;
+}
+
+/** The override to store after a toggle, given what is rendered and what the OS prefers. */
+export function nextOverride(rendered: Theme, system: Theme): ThemeOverride {
+  const target: Theme = rendered === 'dark' ? 'light' : 'dark';
+  return target === system ? null : target;
+}
+
+/* ---- storage (falls back to memory when localStorage is blocked) ---- */
+
+let memoryOverride: ThemeOverride = null;
+
+function parse(v: string | null): ThemeOverride {
+  return v === 'light' || v === 'dark' ? v : null;
+}
+
+function readOverride(): ThemeOverride {
   try {
-    const v = localStorage.getItem(STORAGE_KEY);
-    return v === 'light' || v === 'dark' ? v : null;
+    return parse(localStorage.getItem(THEME_STORAGE_KEY));
   } catch {
-    return null;
+    return memoryOverride;
   }
 }
 
-function systemPrefersDark(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    window.matchMedia?.('(prefers-color-scheme: dark)').matches === true
-  );
+function writeOverride(v: ThemeOverride): void {
+  memoryOverride = v;
+  try {
+    if (v) localStorage.setItem(THEME_STORAGE_KEY, v);
+    else localStorage.removeItem(THEME_STORAGE_KEY);
+  } catch {
+    /* storage may be blocked; the theme still applies for this page */
+  }
 }
 
-function currentTheme(): Theme {
-  const attr = document.documentElement.getAttribute('data-theme');
-  if (attr === 'light' || attr === 'dark') return attr;
-  return readStored() ?? (systemPrefersDark() ? 'dark' : 'light');
+function systemTheme(): Theme {
+  return typeof window !== 'undefined' && window.matchMedia?.(DARK_QUERY).matches === true
+    ? 'dark'
+    : 'light';
 }
 
-/* ---- minimal store so useSyncExternalStore can subscribe ---- */
+/* ---- document ---- */
+
+function applyToDocument(theme: Theme, override: ThemeOverride): void {
+  const root = document.documentElement;
+  if (root.getAttribute('data-theme') !== theme) root.setAttribute('data-theme', theme);
+  document
+    .querySelector('meta[name="color-scheme"]')
+    ?.setAttribute('content', override ?? 'light dark');
+}
+
+/* ---- store for useSyncExternalStore ---- */
+
 const listeners = new Set<() => void>();
-function emit() {
-  listeners.forEach((l) => l());
-}
+let current: Theme | null = null;
 
-function apply(theme: Theme) {
-  document.documentElement.setAttribute('data-theme', theme);
-  try {
-    localStorage.setItem(STORAGE_KEY, theme);
-  } catch {
-    /* storage may be blocked; theme still applies for the session */
+function sync(): void {
+  const override = readOverride();
+  const theme = resolveTheme(override, systemTheme());
+  applyToDocument(theme, override);
+  if (theme !== current) {
+    current = theme;
+    listeners.forEach((l) => l());
   }
-  emit();
 }
 
-export function setTheme(theme: Theme) {
-  apply(theme);
+let teardown: (() => void) | null = null;
+
+/**
+ * Start following the OS preference and other tabs. Idempotent; called at boot
+ * from main.tsx and again by the first subscriber.
+ */
+export function initTheme(): void {
+  if (teardown || typeof window === 'undefined') return;
+  const mq = window.matchMedia?.(DARK_QUERY);
+  const onStorage = (e: StorageEvent) => {
+    // key === null means storage was cleared.
+    if (e.key === THEME_STORAGE_KEY || e.key === null) sync();
+  };
+  mq?.addEventListener?.('change', sync);
+  window.addEventListener('storage', onStorage);
+  teardown = () => {
+    mq?.removeEventListener?.('change', sync);
+    window.removeEventListener('storage', onStorage);
+  };
+  sync();
 }
 
-export function toggleTheme() {
-  apply(currentTheme() === 'dark' ? 'light' : 'dark');
+/** Test helper: drop listeners and cached state. */
+export function resetThemeForTests(): void {
+  teardown?.();
+  teardown = null;
+  current = null;
+  memoryOverride = null;
+  listeners.clear();
+}
+
+function getTheme(): Theme {
+  if (current === null) current = resolveTheme(readOverride(), systemTheme());
+  return current;
 }
 
 function subscribe(cb: () => void): () => void {
+  initTheme();
   listeners.add(cb);
   return () => listeners.delete(cb);
 }
 
-/** React hook: current theme + toggle. */
-export function useTheme(): { theme: Theme; toggle: () => void; set: (t: Theme) => void } {
-  const theme = useSyncExternalStore(subscribe, currentTheme, () => 'light' as Theme);
+/** Toggle to the opposite of what is rendered (see the rules at the top). */
+export function toggleTheme(): void {
+  writeOverride(nextOverride(getTheme(), systemTheme()));
+  sync();
+}
+
+/** Set an explicit override, or `null` to follow the system again. */
+export function setTheme(theme: ThemeOverride): void {
+  writeOverride(theme);
+  sync();
+}
+
+/** React hook: the rendered theme + toggle. */
+export function useTheme(): {
+  theme: Theme;
+  toggle: () => void;
+  set: (t: ThemeOverride) => void;
+} {
+  const theme = useSyncExternalStore(subscribe, getTheme, () => 'light' as Theme);
   const toggle = useCallback(() => toggleTheme(), []);
-  const set = useCallback((t: Theme) => setTheme(t), []);
+  const set = useCallback((t: ThemeOverride) => setTheme(t), []);
   return { theme, toggle, set };
-}
-
-/**
- * Reflect prefers-reduced-motion onto <html data-reduced-motion> so CSS + JS
- * can honour it (§9). Call once at app boot.
- */
-export function initReducedMotion(): void {
-  if (typeof window === 'undefined' || !window.matchMedia) return;
-  const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const set = () =>
-    document.documentElement.setAttribute(
-      'data-reduced-motion',
-      String(mq.matches),
-    );
-  set();
-  mq.addEventListener?.('change', set);
-}
-
-/** True when the user has requested reduced motion (used by ProgressBar). */
-export function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
-  );
 }

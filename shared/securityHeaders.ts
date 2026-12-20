@@ -31,7 +31,19 @@ export const SPA_CSP = [
   "form-action 'self' https://login.microsoftonline.com",
 ].join('; ');
 
-/** Headers on every response, document or API. */
+/**
+ * Trusted Types, in REPORT-ONLY mode for now: violations are logged to the browser console, nothing
+ * is blocked. `trusted-types 'none'` because the UI creates no policies (React renders through DOM
+ * APIs, and there is no `innerHTML`/`dangerouslySetInnerHTML` in the app). Once a release runs with
+ * no reported violations, move these directives into SPA_CSP to enforce them.
+ */
+export const TRUSTED_TYPES_REPORT_ONLY = "require-trusted-types-for 'script'; trusted-types 'none'";
+
+/**
+ * Headers on every response, document or API. The Trusted Types report-only policy lives here (not
+ * in a document-only set) so the Worker, which spreads this object, sends it on the SPA fallthrough
+ * too; on API responses it is inert because JSON is never rendered as a document with scripts.
+ */
 export const BASE_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -39,6 +51,7 @@ export const BASE_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  'Content-Security-Policy-Report-Only': TRUSTED_TYPES_REPORT_ONLY,
 };
 
 /** Everything a static SPA response must carry (what `web/public/_headers` declares for `/*`). */

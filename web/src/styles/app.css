@@ -1,26 +1,32 @@
 /*
- * App shell layout (branding §6.2). 240px Console Slate sidebar; collapses to a
- * 64px icon rail at 1024–1279px; becomes an overlay drawer below 1024px.
- * Content area is fluid, capped at 1440px, with 24px gutters (16px narrow).
+ * App shell layout (branding §6.2).
+ *
+ * Sidebar widths: 240px at >= 1280px, 200px at 1024–1279px (labels always
+ * visible), 64px icon rail ONLY when the user collapses it (.app-shell--rail),
+ * overlay drawer below 1024px. Content is fluid, capped at 1440px, with 24px
+ * gutters (16px narrow).
  */
 
 .app-shell {
   display: grid;
-  grid-template-columns: var(--sidebar-width) 1fr;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   min-height: 100vh;
 }
-
-/* Rail mode (1024–1279px): sidebar shrinks to icons only. */
 @media (max-width: 1279px) {
   .app-shell {
-    grid-template-columns: var(--sidebar-rail) 1fr;
+    grid-template-columns: var(--sidebar-width-compact) minmax(0, 1fr);
   }
 }
-
+/* User-collapsed rail (after the compact rule so it wins at 1024–1279px too). */
+@media (min-width: 1024px) {
+  .app-shell--rail {
+    grid-template-columns: var(--sidebar-rail) minmax(0, 1fr);
+  }
+}
 /* Drawer mode (<1024px): sidebar overlays; content spans full width. */
 @media (max-width: 1023px) {
   .app-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -34,116 +40,227 @@
   top: 0;
   height: 100vh;
   border-right: 1px solid var(--color-sidebar-border);
-  z-index: 50;
-  /* The sidebar is Console Slate in both themes: use the lightened indigo so
-     the focus ring keeps ≥ 3:1 against it (§7.1, §9). */
-  --focus-ring-color: var(--indigo-400);
+  z-index: var(--z-drawer);
+  /* The sidebar is Console Slate in both themes: Indigo 300 keeps the focus
+     ring at 5.98:1 against it (§7.1, §9). */
+  --focus-ring-color: var(--color-sidebar-accent);
+  scrollbar-color: var(--color-sidebar-scrollbar) transparent;
 }
 .sidebar__brand {
   display: flex;
   align-items: center;
   height: var(--header-height);
+  flex: none;
   padding: 0 var(--space-4);
   border-bottom: 1px solid var(--color-sidebar-border);
   overflow: hidden;
-}
-/* In rail mode, hide the wordmark — show only the mark. */
-@media (max-width: 1279px) {
-  .sidebar__brand .es-logo span:last-child {
-    display: none;
-  }
-  .sidebar__brand {
-    justify-content: center;
-    padding: 0;
-  }
 }
 .sidebar__nav {
   flex: 1;
   padding: var(--space-3) var(--space-2);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-4);
   overflow-y: auto;
+}
+.nav-list {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-group__label {
+  padding: 0 var(--space-3) var(--space-1);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-sidebar-fg-muted);
 }
 .nav-item {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  min-block-size: 40px;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-input);
   color: var(--color-sidebar-fg);
   font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
-  white-space: nowrap;
-  transition: background-color var(--motion-fast) var(--ease);
+  line-height: var(--lh-tight);
+  transition:
+    background-color var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
 }
+/* Hover is a faint lift; the current page is the solid fill plus the bar. */
 .nav-item:hover {
-  background: var(--color-sidebar-active-bg);
+  background: var(--color-sidebar-hover-bg);
   color: var(--color-sidebar-active-fg);
   text-decoration: none;
 }
 .nav-item[aria-current='page'] {
   background: var(--color-sidebar-active-bg);
   color: var(--color-sidebar-active-fg);
-  /* Active indicator uses Entra Indigo left accent. */
-  box-shadow: inset 3px 0 0 var(--indigo-400);
+  box-shadow: inset 3px 0 0 var(--color-sidebar-accent);
 }
+/* Long labels wrap to a second line rather than truncate (200px sidebar). */
 .nav-item__label {
+  flex: 1;
+  min-width: 0;
+  text-wrap: balance;
+}
+/* Workflow step number (Migrate group). Decorative: the <ol> carries order. */
+.nav-item__step {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  border: 1px solid var(--color-sidebar-border);
+  border-radius: var(--radius-pill);
+  color: var(--color-sidebar-fg-muted);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.nav-item[aria-current='page'] .nav-item__step {
+  border-color: var(--color-sidebar-accent);
+  color: var(--color-sidebar-active-fg);
+}
+.sidebar__footer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-top: 1px solid var(--color-sidebar-border);
+}
+.sidebar__build {
+  padding: 0 var(--space-3);
+  font-size: var(--fs-xs);
+  color: var(--color-sidebar-fg-muted);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Rail mode: hide labels, center icons. */
-@media (max-width: 1279px) {
-  .nav-item {
+.sidebar__collapse {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  inline-size: 100%;
+  min-block-size: 40px;
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius-input);
+  background: transparent;
+  color: var(--color-sidebar-fg-muted);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  text-align: start;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+.sidebar__collapse:hover {
+  background: var(--color-sidebar-hover-bg);
+  color: var(--color-sidebar-active-fg);
+}
+
+/*
+ * Icon rail (user-collapsed, >= 1024px). Labels become tooltips shown on hover
+ * AND keyboard focus. They stay in the accessibility tree (opacity, not
+ * display/visibility), so each link keeps its name. A transparent left border
+ * bridges the gap so the pointer can move onto the tooltip (WCAG 1.4.13); Esc
+ * hides them (data-tips="off", set in AppShell).
+ */
+@media (min-width: 1024px) {
+  .app-shell--rail .sidebar__brand {
+    justify-content: center;
+    padding: 0;
+  }
+  .app-shell--rail .sidebar__nav {
+    /* Tooltips extend past the rail; the rail's few items never need to scroll. */
+    overflow: visible;
+    gap: var(--space-2);
+  }
+  .app-shell--rail .nav-group__label,
+  .app-shell--rail .nav-item__step,
+  .app-shell--rail .sidebar__build {
+    display: none;
+  }
+  .app-shell--rail .nav-group + .nav-group {
+    border-top: 1px solid var(--color-sidebar-border);
+    padding-top: var(--space-2);
+  }
+  .app-shell--rail .nav-item,
+  .app-shell--rail .sidebar__collapse {
+    position: relative;
     justify-content: center;
     padding: var(--space-2);
   }
-  .nav-item__label {
-    display: none;
+  .app-shell--rail .tip {
+    position: absolute;
+    left: 100%;
+    top: 50%;
+    translate: 0 -50%;
+    z-index: var(--z-drawer);
+    flex: none;
+    overflow: visible;
+    padding: var(--space-1) var(--space-2);
+    border-left: var(--space-2) solid transparent;
+    background: var(--color-sidebar-active-bg) padding-box;
+    border-radius: var(--radius-input);
+    box-shadow: var(--elevation-2);
+    color: var(--color-sidebar-active-fg);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-medium);
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-fast) var(--ease);
   }
-}
-.sidebar__footer {
-  padding: var(--space-3);
-  border-top: 1px solid var(--color-sidebar-border);
-  font-size: var(--fs-xs);
-  color: var(--color-sidebar-fg-muted);
-}
-@media (max-width: 1279px) {
-  .sidebar__footer {
-    display: none;
+  .app-shell--rail .has-tip:hover .tip,
+  .app-shell--rail .has-tip:focus-visible .tip {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .app-shell--rail .sidebar[data-tips='off'] .tip {
+    opacity: 0;
+    pointer-events: none;
   }
 }
 
-/* Drawer behaviour <1024px */
+/* Drawer behaviour <1024px: a modal overlay (role=dialog + inert shell, set in AppShell). */
 @media (max-width: 1023px) {
   .sidebar {
     position: fixed;
     left: 0;
     top: 0;
-    width: var(--sidebar-width);
+    height: 100dvh;
+    width: min(var(--sidebar-width), 85vw);
     transform: translateX(-100%);
     /* Closed drawer is hidden from Tab and screen readers, not just off-screen. */
     visibility: hidden;
-    transition:
-      transform var(--motion-base) var(--ease),
-      visibility 0s linear var(--motion-base);
     box-shadow: var(--elevation-3);
   }
   .sidebar--open {
     transform: translateX(0);
     visibility: visible;
+  }
+  .sidebar__collapse {
+    display: none;
+  }
+}
+@media (max-width: 1023px) and (prefers-reduced-motion: no-preference) {
+  .sidebar {
+    transition:
+      transform var(--motion-base) var(--ease),
+      visibility 0s linear var(--motion-base);
+  }
+  .sidebar--open {
     transition: transform var(--motion-base) var(--ease);
-  }
-  /* In drawer mode, always show labels + wordmark. */
-  .sidebar .nav-item {
-    justify-content: flex-start;
-    padding: var(--space-2) var(--space-3);
-  }
-  .sidebar .nav-item__label {
-    display: inline;
-  }
-  .sidebar__brand .es-logo span:last-child {
-    display: inline;
   }
 }
 .drawer-backdrop {
@@ -155,7 +272,7 @@
     position: fixed;
     inset: 0;
     background: rgb(15 23 42 / 0.5);
-    z-index: 40;
+    z-index: var(--z-backdrop);
   }
 }
 
@@ -168,7 +285,7 @@
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: var(--z-topbar);
   height: var(--header-height);
   display: flex;
   align-items: center;
@@ -209,12 +326,12 @@
   line-height: 1.15;
   min-width: 0;
   padding: 0 var(--space-3);
-  border-left: 3px solid var(--color-primary);
+  border-left: 3px solid var(--color-primary-text);
 }
 .topbar__project-kicker {
-  font-size: 10px;
+  font-size: var(--fs-xs);
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   font-weight: var(--fw-medium);
   color: var(--color-text-muted);
 }
@@ -239,26 +356,26 @@
   gap: var(--space-2);
   padding: 6px var(--space-3);
   border-radius: var(--radius-pill);
-  border: 1px solid var(--color-primary);
+  border: 1px solid var(--color-primary-text);
 }
 .signin__project-kicker {
-  font-size: 10px;
+  font-size: var(--fs-xs);
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   font-weight: var(--fw-medium);
   color: var(--color-text-muted);
 }
 .signin__project-name {
   font-size: var(--fs-sm);
   font-weight: var(--fw-bold);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 .icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  min-inline-size: 36px;
+  min-block-size: 36px;
   border-radius: var(--radius-input);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
@@ -268,24 +385,33 @@
   background: var(--color-surface-2);
   color: var(--color-text-primary);
 }
+/* Borderless icon button inside another control (e.g. sign out in the user chip). */
+.icon-btn--bare {
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  border: none;
+  background: transparent;
+}
 .user-chip {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 0 var(--space-2) 0 var(--space-3);
-  height: 36px;
+  padding: 0 var(--space-1) 0 var(--space-2);
+  min-block-size: 36px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--color-border);
   font-size: var(--fs-sm);
   color: var(--color-text-primary);
   max-width: 240px;
 }
+/* Neutral: indigo is reserved for primary actions and the current location. */
 .user-chip__avatar {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: var(--color-primary);
-  color: #fff;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -306,10 +432,85 @@
   max-width: var(--content-max);
   margin: 0 auto;
 }
+/* #main takes programmatic focus on route change; it is not a control, so no ring. */
+.content:focus,
+.content:focus-visible {
+  outline: none;
+}
 @media (max-width: 1023px) {
   .content {
     padding: var(--gutter-narrow);
   }
+}
+
+/* Lazy screen loading. Revealed after a beat so fast loads don't flash a skeleton. */
+@keyframes route-loading-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.route-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  animation: route-loading-reveal 1ms linear 300ms both;
+}
+.route-loading__title {
+  inline-size: 240px;
+  block-size: 28px;
+}
+.route-loading__line {
+  inline-size: min(480px, 100%);
+  block-size: 14px;
+}
+.route-loading__block {
+  block-size: 240px;
+}
+
+/* Boot splash (mirrors the inline styles in index.html; this copy wins once tokens load). */
+.boot-splash {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--color-bg);
+  color: var(--color-text-secondary);
+  font-size: var(--fs-base);
+}
+.boot-splash__inner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* Keyboard shortcuts dialog. */
+.shortcuts {
+  display: grid;
+  gap: var(--space-6);
+}
+.shortcuts__heading {
+  margin-bottom: var(--space-2);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+.shortcuts__list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  font-size: var(--fs-sm);
+}
+.shortcuts__list dt {
+  white-space: nowrap;
+}
+.shortcuts__then {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
 }
 
 /* ---- Reusable page primitives ---- */
@@ -491,8 +692,8 @@
   background: var(--color-surface-2);
 }
 .list-btn[aria-current='true'] {
-  background: var(--color-primary-subtle);
-  box-shadow: inset 3px 0 0 var(--color-primary);
+  background: var(--row-selected);
+  box-shadow: var(--row-selected-bar);
 }
 
 /* Definition rows in detail panels */
